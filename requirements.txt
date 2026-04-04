@@ -1,0 +1,9 @@
+anthropic
+alpaca-trade-api
+yfinance
+pandas
+lxml
+requests
+python-dotenv
+schedule
+pytz

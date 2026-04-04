@@ -1,0 +1,35 @@
+# Secrets — NEVER commit
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Logs
+logs/
+*.log
+
+# Runtime state
+scheduler.pid
+data/portfolio_state.json
+data/portfolio_state.json.tmp
+
+# Data — all runtime caches and state (regenerated automatically)
+data/*.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Pytest
+.pytest_cache/
