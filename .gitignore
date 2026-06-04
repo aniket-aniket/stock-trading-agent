@@ -33,3 +33,16 @@ Thumbs.db
 
 # Pytest
 .pytest_cache/
+
+# Scratch / review artifacts (not part of the trading code)
+_review_*.txt
+_review_*.json
+_*_review.txt
+_review_payload_*.json
+_review_result_*.json
+create_pptx.js
+*.pptx
+*.pdf
+slide-*.jpg
+pptx_qa/
+data/review_*.txt

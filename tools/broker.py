@@ -7,9 +7,10 @@ without real Alpaca credentials.
 
 import uuid
 import logging
+import time as _time
 from datetime import datetime, timezone
 from config.settings import ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_BASE_URL, PORTFOLIO_BUDGET
-from tools.local_portfolio import record_trade, sync_from_broker
+from tools.local_portfolio import record_trade, sync_from_broker, load_state
 
 logger = logging.getLogger(__name__)
 
@@ -274,13 +275,89 @@ def place_order(symbol: str, qty: float, side: str, order_type: str = "market") 
         time_in_force=tif,
     )
 
-    # Auto-persist to local portfolio state
+    # Wait for fill — Alpaca market orders return 'pending_new' immediately.
+    # Poll up to 10 seconds for the fill so we can persist and notify.
+    filled_price = 0.0
     try:
         filled_price = float(getattr(order, "filled_avg_price", 0) or 0)
+        if filled_price == 0 and not _is_mock:
+            # Real Alpaca: poll for fill (market orders typically fill in <2s)
+            for _ in range(20):  # 20 x 0.5s = 10s max
+                _time.sleep(0.5)
+                try:
+                    updated = _broker.get_order(order.id)
+                    status = getattr(updated, "status", "")
+                    if status == "filled":
+                        filled_price = float(getattr(updated, "filled_avg_price", 0) or 0)
+                        order = updated  # update order object for return value
+                        break
+                    elif status in ("cancelled", "expired", "rejected"):
+                        logger.warning(f"Order {order.id} ended with status: {status}")
+                        break
+                except Exception:
+                    pass
+            if filled_price == 0:
+                logger.warning(f"Order {order.id} not filled after 10s — notification skipped")
+    except Exception as e:
+        logger.warning(f"Fill polling failed: {e}")
+
+    # Auto-persist to local portfolio state
+    try:
         if filled_price > 0:
             record_trade(symbol=alpaca_symbol, side=side, qty=qty, price=filled_price)
     except Exception as e:
         logger.warning(f"Local portfolio update failed: {e}")
+
+    # Send Telegram notification for every trade
+    try:
+        if filled_price > 0:
+            from tools.notifier import notifier
+            state = load_state()
+            positions_value = sum(
+                p["qty"] * p.get("current_price", p["avg_entry"])
+                for p in state.get("positions", {}).values()
+            )
+            portfolio_equity = state.get("cash", 0) + positions_value
+
+            if side == "buy":
+                notifier.send_trade(
+                    side=side,
+                    symbol=alpaca_symbol,
+                    qty=qty,
+                    price=filled_price,
+                    portfolio_equity=portfolio_equity,
+                    cash_remaining=state.get("cash", 0),
+                )
+            else:
+                # Calculate P&L for sell
+                pnl = None
+                pnl_pct = None
+                # We can't get avg_entry after the position is removed,
+                # so estimate from trade history
+                try:
+                    history = state.get("trade_history", [])
+                    # Find the most recent buy for this symbol
+                    for t in reversed(history):
+                        if t["symbol"] == alpaca_symbol and t["side"] == "buy":
+                            entry_price = t["price"]
+                            pnl = qty * (filled_price - entry_price)
+                            pnl_pct = ((filled_price - entry_price) / entry_price) * 100
+                            break
+                except Exception:
+                    pass
+
+                notifier.send_trade(
+                    side=side,
+                    symbol=alpaca_symbol,
+                    qty=qty,
+                    price=filled_price,
+                    portfolio_equity=portfolio_equity,
+                    pnl=pnl,
+                    pnl_pct=pnl_pct,
+                )
+            logger.info(f"Trade notification sent: {side} {qty} {alpaca_symbol} @ ${filled_price:.2f}")
+    except Exception as e:
+        logger.warning(f"Trade notification failed: {e}")
 
     return {
         "order_id": order.id,

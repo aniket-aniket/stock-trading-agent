@@ -17,7 +17,7 @@ if sys.stdout.encoding != "utf-8":
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from config.settings import MODEL, ANTHROPIC_API_KEY, MAX_DAILY_LOSS
-from tools.broker import get_portfolio, get_order_status
+from tools.broker import get_portfolio
 from tools.notifier import notifier
 from tools.risk_manager import clear_trailing_high
 from tools.local_portfolio import get_portfolio_summary
@@ -33,16 +33,17 @@ def execute_tool(name: str, tool_input: dict, tool_map: dict) -> str:
         result = tool_map[name](tool_input)
         result_str = json.dumps(result)
 
-        # Fire notifications and cleanup for specific tools
+        # Fire cleanup for specific tools
+        # NOTE: Trade notifications are now sent by broker.place_order() directly
+        # (with better data: local state, P&L for sells). Do NOT notify here too
+        # or the user gets double Telegram messages for every trade.
         if name == "place_order" and isinstance(result, dict) and "order_id" in result:
             try:
                 # Clear trailing high-water mark on sell (position closed)
                 if tool_input.get("side") == "sell":
                     clear_trailing_high(tool_input.get("symbol", ""))
-                portfolio = get_portfolio()
-                _notify_trade(result, portfolio)
             except Exception as exc:
-                logger.warning(f"Post-trade notification failed: {exc}")
+                logger.warning(f"Post-trade cleanup failed: {exc}")
 
         elif name == "check_daily_loss" and isinstance(result, dict):
             if result.get("breached"):
@@ -58,31 +59,6 @@ def execute_tool(name: str, tool_input: dict, tool_map: dict) -> str:
     except Exception as e:
         logger.error(f"Tool {name} failed: {e}")
         return json.dumps({"error": str(e)})
-
-
-def _notify_trade(order: dict, portfolio: dict) -> None:
-    """Fire a trade notification after a successful place_order."""
-    try:
-        side = order.get("side", "")
-        symbol = order.get("symbol", "")
-        qty = float(order.get("qty", 0))
-        price_str = order.get("filled_avg_price", None)
-        if price_str is None:
-            try:
-                status = get_order_status(order["order_id"])
-                price_str = status.get("filled_avg_price", "0")
-            except Exception:
-                price_str = "0"
-        price = float(price_str or 0)
-        equity = portfolio.get("equity", 0.0)
-        cash = portfolio.get("cash", 0.0)
-        notifier.send_trade(
-            side=side, symbol=symbol, qty=qty, price=price,
-            portfolio_equity=equity,
-            cash_remaining=cash if side == "buy" else None,
-        )
-    except Exception as exc:
-        logger.warning(f"Trade notification skipped: {exc}")
 
 
 def load_precomputed_signals(asset_filter: str = None) -> str:

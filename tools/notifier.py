@@ -25,6 +25,22 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 
+# ---------------------------------------------------------------------------
+# Scheduler PID — stamped on every outgoing message so the user can verify
+# which scheduler instance sent it.  Read from scheduler.pid at call time
+# (not import time) so it always reflects the current running process.
+# ---------------------------------------------------------------------------
+_PID_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scheduler.pid")
+
+
+def _get_scheduler_pid() -> str:
+    """Read the current scheduler PID from disk. Returns 'unknown' on failure."""
+    try:
+        with open(_PID_FILE, "r") as f:
+            return f.read().strip()
+    except Exception:
+        return "unknown"
+
 # Ensure .env is loaded before reading credentials — the Notifier singleton
 # is constructed at module level, so load_dotenv() must happen before that.
 load_dotenv()
@@ -181,6 +197,11 @@ class Notifier:
             {channel_name: True/False} for every channel that was attempted.
             Channels that are not configured are not present in the result.
         """
+        # Stamp every outgoing message with the scheduler PID
+        pid = _get_scheduler_pid()
+        pid_tag = f"\n\n🔖 Scheduler PID: {pid}"
+        body = body + pid_tag
+
         results = {}
 
         if self.telegram_configured():

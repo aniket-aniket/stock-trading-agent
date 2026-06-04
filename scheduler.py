@@ -561,21 +561,32 @@ def setup_schedule() -> None:
         """
         Convert an ET wall-clock time to a local HH:MM string for schedule.
         If local timezone == ET, returns the same time.
+
+        IMPORTANT: time.daylight is a STATIC flag meaning "this zone supports DST"
+        (always 1 for Pacific/Mountain/Central/Eastern). It does NOT indicate whether
+        DST is currently active.  We must check time.localtime().tm_isdst instead.
+        Previous bug: always used altzone when daylight=1, causing 1-hour offset in
+        winter when DST is inactive (trades scheduled 1 hour late Nov-Mar).
         """
         import time as _time
-        local_utc_offset = -_time.timezone / 3600 if not _time.daylight else -_time.altzone / 3600
+        is_dst_now = bool(_time.localtime().tm_isdst)
+        local_utc_offset = -_time.altzone / 3600 if is_dst_now else -_time.timezone / 3600
         delta_hours = local_utc_offset - utc_offset_hours
         local_hh = (et_hh + int(delta_hours)) % 24
         local_mm = (et_mm + int((delta_hours % 1) * 60)) % 60
         return f"{local_hh:02d}:{local_mm:02d}"
 
-    weekdays = [
-        schedule.every().monday,
-        schedule.every().tuesday,
-        schedule.every().wednesday,
-        schedule.every().thursday,
-        schedule.every().friday,
-    ]
+    # IMPORTANT: schedule.every().monday returns a mutable Job object.
+    # Reusing the same object for multiple .at().do() calls OVERWRITES
+    # the previous config.  Create FRESH objects for each schedule slot.
+    def _fresh_weekdays():
+        return [
+            schedule.every().monday,
+            schedule.every().tuesday,
+            schedule.every().wednesday,
+            schedule.every().thursday,
+            schedule.every().friday,
+        ]
 
     # ── Overnight research (02:00 ET, every day including weekends) ──
     research_time = _et_to_local(2, 0)
@@ -583,12 +594,12 @@ def setup_schedule() -> None:
 
     # ── Unified session (09:35 ET, weekdays only — stocks + crypto + review) ──
     trade_time = _et_to_local(9, 35)
-    for day in weekdays:
+    for day in _fresh_weekdays():
         day.at(trade_time).do(run_unified_session)
 
     # ── EOD summary (15:50 ET, weekdays only — no Claude call) ──
     eod_time = _et_to_local(15, 50)
-    for day in weekdays:
+    for day in _fresh_weekdays():
         day.at(eod_time).do(run_eod_summary)
 
     # ── Evening emerging trends scan (18:00 ET, every day — no Claude call) ──

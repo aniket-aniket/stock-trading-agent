@@ -8,7 +8,10 @@ Provides intelligent analysis that Python rules can't do:
   - Second-opinion gate before trades execute
 
 Runs 24/7 for FREE — no API costs, no rate limits, no token charges.
-Model: qwen3-coder:30b (18GB, fits in 24GB VRAM with room to spare)
+Model: gemma3:27b (17GB, fits in 24GB VRAM with room to spare)
+Previously used qwen3-coder:30b but it rejected every trade with generic
+"overvalued" reasoning — it's a code model, not a financial analyst.
+gemma3:27b has better general reasoning for financial analysis.
 """
 
 import json
@@ -20,8 +23,8 @@ import requests
 logger = logging.getLogger("local_llm")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "qwen3-coder:30b"
-TIMEOUT = 120  # seconds — 30B model needs time for longer responses
+MODEL = "gemma3:27b"
+TIMEOUT = 120  # seconds — 27B model needs time for longer responses
 
 # Cache to avoid re-analyzing the same stock within a cycle
 _cache: dict[str, tuple[float, dict]] = {}

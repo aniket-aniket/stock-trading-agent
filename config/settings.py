@@ -1,7 +1,12 @@
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+# Explicitly load .env from the project root, not the current working directory.
+# The scheduler runs as a background process whose cwd may not be the project root.
+# Without this, ANTHROPIC_API_KEY and other secrets silently default to "" and
+# the trading session skips with "no API key".
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(os.path.join(_PROJECT_ROOT, ".env"), override=True)
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 ALPACA_API_KEY = os.getenv("ALPACA_API_KEY", "")
