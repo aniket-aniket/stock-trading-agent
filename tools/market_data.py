@@ -130,7 +130,9 @@ def get_technical_indicators(symbol: str, period: str = "3mo") -> dict:
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
 
-        close = df["Close"].squeeze()
+        # Yahoo can return an empty row for the latest day, which would make
+        # every indicator below NaN.
+        close = df["Close"].squeeze().dropna()
 
         if len(close) < 50:
             return {"symbol": symbol, "error": f"Insufficient data: only {len(close)} rows"}

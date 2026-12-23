@@ -1,6 +1,6 @@
 # Stock Trading Agent
 
-An autonomous, AI-driven **paper-trading** system. It does all heavy market research overnight in pure Python (free data sources, zero API cost), then executes high-conviction trades the next morning with a **single Claude API call** that handles stocks, ETFs, and crypto in one unified session.
+An autonomous, AI-driven **paper-trading** system. It does all heavy market research overnight in pure Python (free data sources, zero API cost), then executes high-conviction trades the next morning with a **single Gemini API session** that handles stocks, ETFs, and crypto in one unified session.
 
 > ⚠️ **Paper trading only.** Out of the box this runs against Alpaca's *paper* endpoint (or a built-in in-memory mock broker). It places **simulated** orders with **fake money**. Nothing here is financial advice, and the project is not wired to trade real funds. See [Safety & Disclaimers](#safety--disclaimers).
 
@@ -28,15 +28,15 @@ An autonomous, AI-driven **paper-trading** system. It does all heavy market rese
 
 ## What it does
 
-The system is built around one core idea: **research is cheap, Claude calls are expensive.** So it splits the work in two:
+The system is built around one core idea: **research is cheap, LLM calls are expensive.** So it splits the work in two:
 
-1. **Overnight research (02:00 ET)** — Pure Python. Builds a dynamic watchlist (no hardcoded tickers), scans macro regime, technicals, fundamentals, earnings, insider/options/sector signals, and web intelligence, then writes the best picks to `data/signals.json`. **Zero Claude API cost.**
-2. **Morning trade (09:35 ET)** — A single unified Claude agent reads the pre-computed signals + your local portfolio state, validates its top picks with live tools, applies risk rules, and places trades across **stocks, ETFs, and crypto** in one session. **~1 Claude API call per day.**
+1. **Overnight research (02:00 ET)** — Pure Python. Builds a dynamic watchlist (no hardcoded tickers), scans macro regime, technicals, fundamentals, earnings, insider/options/sector signals, and web intelligence, then writes the best picks to `data/signals.json`. **Zero Gemini API cost.**
+2. **Morning trade (09:35 ET)** — A single unified Gemini agent reads the pre-computed signals + your local portfolio state, validates its top picks with live tools, applies risk rules, and places trades across **stocks, ETFs, and crypto** in one session. **~1 Gemini API session per day.**
 
 Everything is data-driven and dynamic:
 - **No hardcoded tickers.** The watchlist is built fresh each run from the S&P 500 (Wikipedia), CoinGecko, an ETF registry, an earnings scanner, theme-ETF holdings, and web discovery (SEC EDGAR, Reddit, Finviz, GitHub).
 - **All market data is free** — `yfinance`, CoinGecko, SEC EDGAR, Reddit JSON, Finviz.
-- **Portfolio state is local** — positions/cash are tracked in `data/portfolio_state.json` and injected straight into the prompt, so Claude never spends a tool round-trip just to check positions.
+- **Portfolio state is local** — positions/cash are tracked in `data/portfolio_state.json` and injected straight into the prompt, so Gemini never spends a tool round-trip just to check positions.
 
 ---
 
@@ -48,7 +48,7 @@ Everything is data-driven and dynamic:
    yfinance ───────────▶  agents/analysis_agent.py             │
    CoinGecko ──────────▶    • dynamic watchlist (no hardcodes) │
    SEC EDGAR ──────────▶    • macro regime, technicals          │
-   Reddit / Finviz ────▶    • fundamentals, earnings, edge sigs │   NO Claude API
+   Reddit / Finviz ────▶    • fundamentals, earnings, edge sigs │   NO Gemini API
    GitHub trending ────▶    • web intelligence                  │   (pure Python)
                        │            │                           │
                        │            ▼                           │
@@ -58,8 +58,8 @@ Everything is data-driven and dynamic:
                        ┌────────────▼─────────────────────────┐
                        │   PHASE 2 — UNIFIED TRADE 09:35 ET    │
    local portfolio ───▶│  agents/unified_trading_agent.py      │
-   data/portfolio_     │    • ONE Claude agentic loop           │   ~1 Claude API
-   state.json          │    • stocks + ETFs + crypto + review   │   call / day
+   data/portfolio_     │    • ONE Gemini agentic loop          │   ~1 Gemini API
+   state.json          │    • stocks + ETFs + crypto + review   │   session / day
                        │    • risk gates → place_order          │
                        └────────────┬─────────────────────────┘
                                     │
@@ -78,8 +78,8 @@ Everything is data-driven and dynamic:
 | Scheduler | `scheduler.py` | Long-running process. Registers daily jobs (research, trade, EOD, trends) in local time converted from ET (DST-aware). Crash-isolated jobs, rotating logs, PID file. |
 | Manual entry point | `main.py` | Run research and/or a trade on demand (`--research`, `--trade`, or full cycle). |
 | Research brain | `agents/analysis_agent.py` | Builds signals overnight (pure Python). |
-| Trading agent | `agents/unified_trading_agent.py` | The single Claude session. Defines all tools + the system prompt with the full trading rulebook. |
-| Agentic loop | `agents/agent_base.py` | Shared Claude tool-use loop, signal loading, portfolio injection. Degrades gracefully to "skipped" if no `ANTHROPIC_API_KEY`. |
+| Trading agent | `agents/unified_trading_agent.py` | The single Gemini session. Defines all tools + the system prompt with the full trading rulebook. |
+| Agentic loop | `agents/agent_base.py` | Shared Gemini tool-use loop, signal loading, portfolio injection. Degrades gracefully to "skipped" if no `GEMINI_API_KEY`. |
 | Broker | `tools/broker.py` | Alpaca paper trading, or an in-memory `MockBroker` when no Alpaca key is set. |
 | Local state | `tools/local_portfolio.py` | Atomic JSON persistence of cash/positions/trade history. |
 | Risk | `tools/risk_manager.py` | Position sizing (Tharp's %R), trailing stops, daily-loss halt, cycle scoring. |
@@ -94,10 +94,10 @@ Everything is data-driven and dynamic:
 
 All times are **ET** (the scheduler converts them to your local clock automatically, handling DST):
 
-| ET Time | Job | Claude API? | Notes |
+| ET Time | Job | Gemini API? | Notes |
 |---|---|---|---|
 | **02:00** | Overnight research | ❌ No | Deep Python analysis → `data/signals.json` + morning briefing notification. Runs every day. |
-| **09:35** | Unified trade session | ✅ ~1 call | Stocks + crypto + portfolio review. Weekdays only; holidays auto-skipped. Multiple trades allowed. |
+| **09:35** | Unified trade session | ✅ ~1 session | Stocks + crypto + portfolio review. Weekdays only; holidays auto-skipped. Multiple trades allowed. |
 | **15:50** | End-of-day summary | ❌ No | Saves snapshot, computes daily/weekly return, sends summary. Weekdays only. |
 | **18:00** | Emerging-trends scan | ❌ No | Scans Reddit/GitHub/arXiv/Finviz for the "next big thing" → Telegram. Runs every day. |
 
@@ -118,7 +118,7 @@ stock-trading-agent/
 ├── .gitignore               # .env, logs/, data/*.json, caches, scratch files
 │
 ├── agents/
-│   ├── agent_base.py             # Shared Claude agentic loop
+│   ├── agent_base.py             # Shared Gemini agentic loop
 │   ├── unified_trading_agent.py  # THE trading agent (stocks+crypto+review)
 │   ├── analysis_agent.py         # Overnight research brain
 │   └── ... (stock/crypto/portfolio agents — some legacy/kept for compat)
@@ -139,7 +139,7 @@ stock-trading-agent/
 ## Prerequisites
 
 - **Python 3.13** (developed on 3.13.2). 3.10+ should work — the code uses `int | None` style unions.
-- An **Anthropic API key** (for the trading agent). Without it, the system still runs research and falls back to "skipped" for the trade step.
+- A **Gemini API key** (for the trading agent). Without it, the system still runs research and falls back to "skipped" for the trade step.
 - *(Optional)* An **Alpaca paper-trading account** (free). Without Alpaca keys, the system uses a built-in `MockBroker` that simulates fills using live `yfinance` prices.
 - *(Optional)* A network connection — all data sources are live and free.
 
@@ -152,8 +152,8 @@ The project is path-agnostic — it resolves its own root via `__file__`, so you
 ### 1. Clone
 
 ```bash
-git clone https://github.com/DoNotBeYesMan/Finance.git
-cd Finance
+git clone https://github.com/aniket-aniket/stock-trading-agent.git
+cd stock-trading-agent
 ```
 
 ### 2. Create a virtual environment
@@ -180,9 +180,12 @@ source .venv/Scripts/activate
 
 ```bash
 pip install -r requirements.txt
+pip install --no-deps alpaca-trade-api   # only needed to use an Alpaca paper account
 ```
 
-Dependencies: `anthropic`, `alpaca-trade-api`, `yfinance`, `pandas`, `lxml`, `requests`, `python-dotenv`, `schedule`, `pytz`.
+`alpaca-trade-api` is installed separately because it pins an old `websockets` version that conflicts with `google-genai`. Without it, or without Alpaca keys, the project uses the built-in `MockBroker`.
+
+Dependencies: `google-genai`, `alpaca-trade-api`, `yfinance`, `pandas`, `lxml`, `requests`, `python-dotenv`, `schedule`, `pytz`.
 
 ### 4. Configure secrets
 
@@ -207,8 +210,9 @@ This runs the free research phase and writes `data/signals.json`. No API key req
 All configuration lives in `.env` at the project root (loaded by `config/settings.py`). Every value has a safe default, so you only set what you need.
 
 ```ini
-# ── Anthropic (required for the trading agent) ──────────────────────────
-ANTHROPIC_API_KEY=sk-ant-...
+# ── Gemini (required for the trading agent) ─────────────────────────────
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.6-flash
 
 # ── Alpaca paper trading (optional — omit to use the MockBroker) ────────
 ALPACA_API_KEY=
@@ -232,9 +236,9 @@ PUSHOVER_API_TOKEN=
 
 **Behavior driven by config:**
 - **No `ALPACA_API_KEY`** → `MOCK_MODE` is on; the in-memory `MockBroker` simulates trades starting from `PORTFOLIO_BUDGET`, pricing fills from live `yfinance` quotes.
-- **No `ANTHROPIC_API_KEY`** → research still runs; the trade session prints `No ANTHROPIC_API_KEY — skipping`.
+- **No `GEMINI_API_KEY`** → research still runs; the trade session prints `No GEMINI_API_KEY — skipping`.
 - **No notification creds** → those channels are silently disabled; the rest works.
-- **Model** is pinned in `config/settings.py` (`MODEL = "claude-opus-4-6"`).
+- **Model** is set with `GEMINI_MODEL` and defaults to `gemini-3.6-flash`.
 
 > ⚠️ Even though there's an `ALPACA_BASE_URL`, keep it on the **paper** endpoint. This project is designed and tested for simulated trading only.
 
@@ -246,7 +250,7 @@ PUSHOVER_API_TOKEN=
 
 ```bash
 python main.py              # full cycle: research, then trade
-python main.py --research   # research only (no Claude API cost)
+python main.py --research   # research only (no Gemini API cost)
 python main.py --trade      # trade only (uses existing data/signals.json)
 ```
 
@@ -319,10 +323,11 @@ All under `data/` and **gitignored** (regenerated automatically):
 ## Testing
 
 ```bash
+pip install pytest
 python -m pytest
 ```
 
-Tests live in `tests/` (`test_all.py`, `test_notifier.py`, `test_scheduler_utils.py`). The `MockBroker` makes the trade path fully testable without any real broker connection.
+Tests live in `tests/` (`test_all.py`, `test_notifier.py`, `test_scheduler_utils.py`). The market data tests in `test_all.py` need a network connection. The `MockBroker` makes the trade path fully testable without any real broker connection.
 
 ---
 
@@ -330,7 +335,7 @@ Tests live in `tests/` (`test_all.py`, `test_notifier.py`, `test_scheduler_utils
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `No ANTHROPIC_API_KEY — skipping` | `.env` missing or not in project root. `config/settings.py` loads `.env` explicitly from the project root; confirm the key is set. |
+| `No GEMINI_API_KEY — skipping` | `.env` missing or not in project root. `config/settings.py` loads `.env` explicitly from the project root; confirm the key is set. |
 | Trades are simulated / `mode: mock` | No `ALPACA_API_KEY` set → `MockBroker`. Add paper keys to use Alpaca. |
 | Trades fire 1 hour off in winter | This was a DST bug in `_et_to_local` — fixed; it now reads `tm_isdst` rather than the static `time.daylight` flag. Make sure you're on current code. |
 | Code change didn't take effect | The scheduler is long-running and doesn't hot-reload. Kill + restart it (see [Running it](#running-it)). |
@@ -349,6 +354,12 @@ The most recent commit touched these files (paper-trading hardening + cost reduc
 - **`tools/broker.py`** — `MockBroker` for keyless paper trading; fill polling; auto-persist to local state; per-trade notifications with sell P&L.
 - **`tools/local_llm.py`** — optional local-LLM "second opinion" gate before buys (degrades gracefully when offline).
 - **`tools/notifier.py`** — multi-channel dispatch (Telegram/Email/Pushover), all optional.
+
+---
+
+## Credits
+
+This repository continues [Gyan Prakash](https://github.com/DoNotBeYesMan)'s original and keeps its commit history. Aniket's commits move the agent from Claude to Gemini and add rules telling it to report an order as executed only once the broker confirms the fill.
 
 ---
 

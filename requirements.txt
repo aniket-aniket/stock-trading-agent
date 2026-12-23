@@ -1,5 +1,4 @@
-anthropic
-alpaca-trade-api
+google-genai
 yfinance
 pandas
 lxml
@@ -7,3 +6,11 @@ requests
 python-dotenv
 schedule
 pytz
+
+# Needed by alpaca-trade-api, which must be installed separately with --no-deps:
+# it pins an old websockets version that conflicts with google-genai.
+aiohttp
+deprecation
+msgpack
+pyyaml
+websocket-client

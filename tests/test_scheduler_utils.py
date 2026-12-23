@@ -468,27 +468,42 @@ class TestSchedulerModule:
         import pytz
         assert ET == pytz.timezone("America/New_York")
 
-    def test_watchlist_is_list(self):
-        from scheduler import WATCHLIST
-        assert isinstance(WATCHLIST, list)
+    def test_watchlist_comes_from_screener(self):
+        import scheduler
+        built = {"all": ["AAPL", "SPY"], "stocks": ["AAPL"], "etfs": ["SPY"], "crypto": [], "earnings": []}
+        with patch("tools.stock_screener.build_dynamic_watchlist", return_value=built):
+            assert scheduler._build_watchlist() == ["AAPL", "SPY"]
 
-    def test_watchlist_not_empty(self):
-        from scheduler import WATCHLIST
-        assert len(WATCHLIST) > 0
+    def test_watchlist_falls_back_when_screener_fails(self):
+        import scheduler
+        from config.instruments import CRYPTO_FALLBACK, get_all_etf_tickers
+        with patch("tools.stock_screener.build_dynamic_watchlist", side_effect=RuntimeError("offline")):
+            assert scheduler._build_watchlist() == get_all_etf_tickers() + CRYPTO_FALLBACK
 
-    def test_watchlist_contains_aapl(self):
-        from scheduler import WATCHLIST
-        assert "AAPL" in WATCHLIST
+    def test_crypto_watchlist_falls_back_when_discovery_fails(self):
+        import scheduler
+        from config.instruments import CRYPTO_FALLBACK
+        with patch("tools.stock_screener.get_top_crypto", side_effect=RuntimeError("offline")):
+            assert scheduler._build_crypto_watchlist() == CRYPTO_FALLBACK
 
-    def test_watchlist_contains_msft(self):
-        from scheduler import WATCHLIST
-        assert "MSFT" in WATCHLIST
+    def test_setup_schedule_registers_expected_jobs(self):
+        import schedule
+        import scheduler
+        schedule.clear()
+        try:
+            scheduler.setup_schedule()
+            names = [job.job_func.__name__ for job in schedule.get_jobs()]
+        finally:
+            schedule.clear()
+        assert names.count("run_overnight_research") == 1
+        assert names.count("run_unified_session") == 5  # Monday to Friday
+        assert names.count("run_eod_summary") == 5
+        assert names.count("run_evening_trends") == 1
 
     def test_scheduled_functions_are_callable(self):
-        from scheduler import run_morning_session, run_midday_check, run_eod_summary
-        assert callable(run_morning_session)
-        assert callable(run_midday_check)
-        assert callable(run_eod_summary)
+        from scheduler import run_overnight_research, run_unified_session, run_eod_summary, run_evening_trends
+        for job in (run_overnight_research, run_unified_session, run_eod_summary, run_evening_trends):
+            assert callable(job)
 
     def test_setup_schedule_callable(self):
         from scheduler import setup_schedule

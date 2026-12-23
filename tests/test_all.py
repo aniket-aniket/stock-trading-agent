@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Force mock mode for all tests by blanking Alpaca keys before any import
 os.environ["ALPACA_API_KEY"] = ""
 os.environ["ALPACA_SECRET_KEY"] = ""
-os.environ["ANTHROPIC_API_KEY"] = ""  # don't hit real Claude in tests
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["ANTHROPIC_API_KEY"] = ""  # don't hit real APIs in tests
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -90,6 +91,16 @@ class TestMarketData:
         assert result["symbol"] == "MSFT"
         if "error" not in result:
             assert result["current_price"] > 0
+
+    def test_get_technical_indicators_ignores_missing_latest_close(self):
+        import pandas as pd
+        from unittest.mock import patch
+        from tools.market_data import get_technical_indicators
+        closes = [100 + (i % 7) for i in range(60)] + [float("nan")]
+        with patch("tools.market_data.yf.download", return_value=pd.DataFrame({"Close": closes})):
+            result = get_technical_indicators("TEST")
+        assert 0 <= result["rsi_14"] <= 100
+        assert result["current_price"] == closes[-2]
 
     def test_get_technical_indicators_invalid_symbol(self):
         from tools.market_data import get_technical_indicators
@@ -440,24 +451,22 @@ class TestRiskManager:
     def test_compute_position_size_full_conviction(self):
         from tools.risk_manager import compute_position_size
         result = compute_position_size(price=100.0, portfolio_equity=5000.0, conviction=1.0)
-        # max_dollars = 5000 * 0.20 * 1.0 = 1000
-        # qty = 1000 / 100 = 10
-        assert result["recommended_qty"] == 10
-        assert result["estimated_cost"] == pytest.approx(1000.0)
+        # Tharp %R: 1% risk of $5000 = $50. Stop = 7% ($7/share). Base qty = 50/7 = 7.14 -> 7
+        assert result["recommended_qty"] == 7
+        assert result["estimated_cost"] == pytest.approx(700.0)
 
     def test_compute_position_size_half_conviction(self):
         from tools.risk_manager import compute_position_size
         result = compute_position_size(price=100.0, portfolio_equity=5000.0, conviction=0.5)
-        # max_dollars = 5000 * 0.20 * 0.5 = 500
-        # qty = 500 / 100 = 5
-        assert result["recommended_qty"] == 5
-        assert result["estimated_cost"] == pytest.approx(500.0)
+        # Base qty 7.14 * 0.5 = 3.57 -> 3
+        assert result["recommended_qty"] == 3
+        assert result["estimated_cost"] == pytest.approx(300.0)
 
     def test_compute_position_size_default_conviction(self):
         from tools.risk_manager import compute_position_size
         result = compute_position_size(price=200.0, portfolio_equity=5000.0)
-        # default conviction=0.5: max = 5000*0.2*0.5 = 500, qty=500/200=2
-        assert result["recommended_qty"] == 2
+        # default conviction=0.5: risk $50, stop $14, qty = 3.57 * 0.5 = 1.78 -> 1
+        assert result["recommended_qty"] == 1
 
     def test_compute_position_size_zero_conviction(self):
         from tools.risk_manager import compute_position_size
@@ -467,8 +476,8 @@ class TestRiskManager:
     def test_compute_position_size_high_price(self):
         from tools.risk_manager import compute_position_size
         result = compute_position_size(price=1000.0, portfolio_equity=5000.0, conviction=1.0)
-        # max_dollars = 1000, qty = 1000/1000 = 1
-        assert result["recommended_qty"] == 1
+        # price $1000, risk $50, stop $70, qty = 50/70 = 0.71 -> 0 non-fractional
+        assert result["recommended_qty"] == 0
 
     def test_max_allowed_pct_in_check(self):
         from tools.risk_manager import check_position_size
@@ -585,7 +594,7 @@ class TestIntegrationDemoMode:
         assert "Demo" in captured.out or "demo" in captured.out.lower()
 
     def test_run_trading_session_uses_demo_without_key(self, capsys):
-        """run_trading_session should fall back to demo without ANTHROPIC_API_KEY."""
+        """run_trading_session should fall back to demo without GEMINI_API_KEY."""
         import tools.broker as broker_mod
         broker_mod._broker._get_current_price = lambda symbol: 150.0
 
