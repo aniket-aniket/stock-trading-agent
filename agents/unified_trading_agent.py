@@ -1,11 +1,11 @@
 """
-Unified Trading Agent — single Claude session for ALL asset classes.
+Unified Trading Agent — single Gemini session for ALL asset classes.
 
 Replaces separate stock_trading_agent + crypto_trading_agent + portfolio_manager.
-ONE Claude API call handles: stocks, ETFs, crypto, portfolio review.
+ONE Gemini API session handles: stocks, ETFs, crypto, portfolio review.
 Multiple trades allowed per session (not limited to 1).
 
-Cost savings: 1 API call instead of 3.
+Cost savings: 1 API session instead of 3.
 """
 
 from datetime import datetime
@@ -401,25 +401,44 @@ STEP 4: Pick your BEST opportunities — may be multiple stocks and/or crypto.
   - You may buy multiple stocks AND multiple crypto in one session.
 
 STEP 5: For each pick, execute the trade:
-  STOCKS:
-    a) Call get_fundamental_health (confirm grade)
-    b) Call second_opinion (GPU LLM gate)
-    c) Call compute_position_size with stop_loss_pct=7, health_grade
-    d) Call check_position_size
-    e) Call place_order
 
-  CRYPTO:
-    a) Quick price + technicals check
-    b) Call second_opinion (GPU LLM gate)
-    c) Call compute_position_size with fractional=true, stop_loss_pct=10
-    d) Call check_position_size
-    e) Call place_order
+STOCKS:
+  a) Call get_fundamental_health (confirm grade)
+  b) Call second_opinion (GPU LLM gate)
+  c) Call compute_position_size with stop_loss_pct=7, health_grade
+  d) Call check_position_size
+  e) Call place_order
+  f) Inspect the result from place_order:
+     - If status="filled" → trade is EXECUTED.
+     - If status="accepted", "new", "pending_new", or any other non-filled status →
+       trade is SUBMITTED/PENDING, NOT executed.
+     - If the order is not filled, call get_order_status using the returned order_id.
+     - Never claim the stock is owned until the broker confirms status="filled"
+       or it appears in get_portfolio.
+
+CRYPTO:
+  a) Quick price + technicals check
+  b) Call second_opinion (GPU LLM gate)
+  c) Call compute_position_size with fractional=true, stop_loss_pct=10
+  d) Call check_position_size
+  e) Call place_order
+  f) Inspect the result from place_order:
+     - If status="filled" → trade is EXECUTED.
+     - Otherwise call get_order_status using the returned order_id.
+     - If it remains non-filled, report it as SUBMITTED/PENDING.
 
 STEP 6: Portfolio review after all trades.
-  - Verify allocation: Stocks 50-70%, Crypto 10-20%, Cash 5-20%
-  - No single sector > 40%. No single stock > 20% (Grade A) or 12% (Grade B).
-  - If cash < 10%, trim weakest position.
-  - If anything is significantly off, make rebalancing trades (max 3).
+
+- Call get_portfolio AFTER all order attempts to obtain the broker-confirmed portfolio.
+- Use ONLY positions returned by get_portfolio when calculating current allocation.
+- Do NOT count accepted, pending, new, or unfilled orders as existing positions.
+- Verify allocation: Stocks 50-70%, Crypto 10-20%, Cash 5-20%.
+- No single sector > 40%.
+- No single stock > 20% (Grade A) or 15% (Grade B).
+- If cash < 10%, trim weakest confirmed position.
+- If anything is significantly off, make rebalancing trades (max 3).
+- Any rebalancing order must follow the same FILLED vs PENDING status rules.
+
 
 FUNDAMENTAL GRADES (stocks only — not needed for crypto):
   Grade A (80+) SOLID — Buy aggressively. Max 20%, stop 7%, conviction up to 0.50.
@@ -468,6 +487,23 @@ Position sizing — Tharp's %R:
   Multiply base conviction by cycle multiplier (0.4x to 1.5x).
   Risks exactly 1% of equity per trade.
 
+ORDER EXECUTION & STATUS RULES:
+
+- A successful API request does NOT necessarily mean a trade was executed.
+- status="filled" means the trade is EXECUTED.
+- status="accepted", "new", "pending_new", "partially_filled", or similar means
+  the order is still PENDING or PARTIALLY FILLED.
+- Never use the phrase "Order Executed" unless status="filled".
+- For an accepted/pending order, report:
+  "Order Submitted — Pending Fill".
+- After place_order, if the returned status is not "filled", call
+  get_order_status with the returned order_id.
+- If get_order_status still reports a non-filled status, do not assume execution.
+- Do not count pending orders when calculating portfolio allocation.
+- Use get_portfolio after trading as the source of truth for confirmed positions.
+- If an order fails or returns an error, clearly report it as FAILED.
+- Never fabricate a fill price, executed quantity, or portfolio position.
+
 EFFICIENCY RULES (minimize API cost):
   - Your portfolio is ALREADY in the prompt — do NOT call get_portfolio at start.
   - Trust pre-computed signals — don't re-research every stock.
@@ -480,6 +516,11 @@ Never place an order without check_position_size.
 Never buy stocks without get_fundamental_health.
 Never buy without calling second_opinion (if LLM offline, proceed anyway).
 Never skip compute_trailing_stop for existing positions.
+Never describe an order as executed unless broker status="filled".
+Never count pending/unfilled orders as portfolio positions.
+Never fabricate a fill price or fill quantity.
+Always call get_order_status when place_order returns a non-filled status.
+Always use get_portfolio after trading for the final confirmed portfolio review.
 Always pass symbol to compute_trailing_stop.
 Always pass fractional=true for crypto in compute_position_size."""
 
@@ -491,7 +532,8 @@ def run_unified_trading_session(
     crypto_watchlist: list,
     starting_equity: float,
 ) -> None:
-    """Run one unified trading session — stocks + crypto + portfolio review in ONE Claude call."""
+    """Run one unified trading session — stocks + crypto + portfolio review in ONE Gemini session."""
+
     stock_watchlist = [s for s in watchlist if "/USD" not in s]
     crypto_symbols = [s for s in crypto_watchlist if "/USD" in s or s.endswith("USD")]
 

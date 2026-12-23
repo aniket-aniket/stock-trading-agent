@@ -2,19 +2,19 @@
 Entry point — once-a-day trading system.
 
 Architecture:
-  1. Overnight Research (pure Python, NO Claude API cost)
+  1. Overnight Research (pure Python, NO Gemini API cost)
      - Deep analysis: 5yr historical patterns, fundamentals, technicals, web intel
      - Writes best pick to data/signals.json
-  2. Unified Trading Agent (Claude) — ONE API call for stocks + crypto + portfolio review
+  2. Unified Trading Agent (Gemini) — ONE API session for stocks + crypto + portfolio review
      Multiple trades allowed per session across all asset classes.
 
-Total Claude API calls: ~1 per run (down from 3, originally 15+).
+Total Gemini API sessions: ~1 per run (down from 3, originally 15+).
 All market data is FREE (yfinance, CoinGecko, SEC EDGAR, Reddit, Finviz).
 Portfolio state persisted locally — no API calls needed to check positions.
 
 Modes:
   python main.py              — run research + trade (full cycle)
-  python main.py --research   — run overnight research only (no Claude)
+  python main.py --research   — run overnight research only (no Gemini)
   python main.py --trade      — run trade only (uses existing signals.json)
 
 No hardcoded tickers — watchlist built dynamically from:
@@ -22,6 +22,8 @@ No hardcoded tickers — watchlist built dynamically from:
 """
 
 import sys
+import warnings
+import config.settings  # Applies warning suppression and loads environment configuration
 
 from agents.unified_trading_agent import run_unified_trading_session
 from tools.stock_screener import build_dynamic_watchlist
@@ -32,9 +34,9 @@ STARTING_EQUITY = 100000.0
 
 
 def run_research():
-    """Run overnight research — pure Python, zero Claude API cost."""
+    """Run overnight research — pure Python, zero Gemini API cost."""
     print("\n" + "=" * 60)
-    print("  PHASE 1: Overnight Research (no Claude API)")
+    print("  PHASE 1: Overnight Research (no Gemini API)")
     print("=" * 60)
     try:
         from agents.analysis_agent import run_analysis_cycle
@@ -117,10 +119,10 @@ def run_trade():
             equity = STARTING_EQUITY
             print(f"[Portfolio] Using default equity: ${equity:,.2f}")
 
-    # UNIFIED AGENT: stocks + crypto + portfolio review in ONE Claude call
+    # UNIFIED AGENT: stocks + crypto + portfolio review in ONE Gemini session
     print("\n" + "=" * 60)
     print("  UNIFIED AGENT: Stocks + Crypto + Portfolio Review")
-    print("  (Single Claude API call — multiple trades allowed)")
+    print("  (Single Gemini API session — multiple trades allowed)")
     print("=" * 60)
     try:
         run_unified_trading_session(
@@ -135,14 +137,14 @@ def run_trade():
 if __name__ == "__main__":
     print("=" * 60)
     print("  Once-a-Day Trading System  |  Paper Trading Mode")
-    print("  Claude API calls: ~1 per run (unified agent)")
+    print("  Gemini API sessions: ~1 per run (unified agent)")
     print("  Portfolio state: local (no API calls for positions)")
     print("=" * 60)
 
     mode = sys.argv[1] if len(sys.argv) > 1 else None
 
     if mode == "--research":
-        # Research only — no Claude API cost
+        # Research only — no Gemini API cost
         run_research()
     elif mode == "--trade":
         # Trade only — uses existing signals.json
@@ -155,6 +157,6 @@ if __name__ == "__main__":
         print(f"Unknown argument: {mode}")
         print("Usage: python main.py [--research | --trade]")
         print("  (no args)    — run research + trade (full cycle)")
-        print("  --research   — run overnight research only (no Claude API)")
+        print("  --research   — run overnight research only (no Gemini API)")
         print("  --trade      — run trade only (uses existing signals.json)")
         sys.exit(1)

@@ -18,7 +18,7 @@ Historical examples of what this tries to catch early:
   - ???: What's next?
 
 Output: data/emerging_trends.json + Telegram notification
-Zero Claude API cost — uses web scraping + local LLM only.
+Zero Gemini API cost — uses web scraping + local LLM only.
 """
 
 import json

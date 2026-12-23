@@ -14,9 +14,10 @@ if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from anthropic import Anthropic
+from google import genai
+from google.genai import types
 
-from config.settings import MODEL, ANTHROPIC_API_KEY
+from config.settings import MODEL, GEMINI_API_KEY, ANTHROPIC_API_KEY
 from tools.market_data import get_stock_price, get_technical_indicators, get_news_headlines
 
 # Ensure logs directory exists
@@ -88,8 +89,9 @@ Example:
 
 def analyze(watchlist: list, macro_brief: dict, portfolio: dict) -> list[dict]:
     """Analyze crypto assets and return recommendations."""
-    if not ANTHROPIC_API_KEY:
-        logger.warning("CryptoAnalyst — no ANTHROPIC_API_KEY set, returning empty recommendations")
+    api_key = GEMINI_API_KEY or ANTHROPIC_API_KEY
+    if not api_key:
+        logger.warning("CryptoAnalyst — no GEMINI_API_KEY set, returning empty recommendations")
         return []
 
     # 1. Fetch per-ticker data
@@ -130,21 +132,23 @@ Analyze each crypto asset and return your recommendations as a JSON array.
 Remember: regime is '{macro_regime}' — crypto correlates with risk appetite.
 Use lower conviction (0.3-0.5) unless you see a very strong signal."""
 
-    # 3. Call Claude
+    # 3. Call Gemini API
     try:
-        client = Anthropic(api_key=ANTHROPIC_API_KEY)
-        response = client.messages.create(
+        client = genai.Client(api_key=api_key)
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+        )
+        response = client.models.generate_content(
             model=MODEL,
-            max_tokens=4096,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user_prompt}],
+            contents=user_prompt,
+            config=config,
         )
     except Exception as e:
-        logger.error(f"CryptoAnalyst — Claude API call failed: {e}")
+        logger.error(f"CryptoAnalyst — Gemini API call failed: {e}")
         return []
 
     # 4. Parse JSON recommendations from response
-    raw_text = response.content[0].text if response.content else ""
+    raw_text = response.text or ""
     logger.info(f"CryptoAnalyst — raw response length: {len(raw_text)} chars")
 
     try:

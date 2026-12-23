@@ -1,5 +1,5 @@
 """
-Portfolio Manager Agent — Claude agentic loop for cross-asset oversight.
+Portfolio Manager Agent — Gemini agentic loop for cross-asset oversight.
 
 Runs AFTER the stock and crypto trading agents complete each session.
 Reviews full portfolio, checks sector concentration, rebalances if needed,

@@ -1,5 +1,5 @@
 """
-Stock & ETF Trading Agent — Claude agentic loop specialized for equities.
+Stock & ETF Trading Agent — Gemini agentic loop specialized for equities.
 
 Handles stocks, ETFs, earnings plays, and theme stocks.
 Does NOT trade crypto (separate agent handles that).

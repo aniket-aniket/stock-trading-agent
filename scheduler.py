@@ -2,15 +2,15 @@
 Once-a-day trading scheduler.
 
 Architecture (all times Eastern):
-  02:00  Overnight research — deep Python analysis, NO Claude API cost.
+  02:00  Overnight research — deep Python analysis, NO Gemini API cost.
          Historical patterns (5-10yr), fundamentals, technicals, web intel.
          Writes best pick to data/signals.json.
-  09:35  Morning trade      — single Claude API call, one best trade.
-  09:50  Post-trade monitor  — quick check (one Claude call max).
-  15:50  End-of-day         — save snapshot, send summary (no Claude).
-  09:40  Crypto (1x/day)    — single crypto trade (one Claude call).
+  09:35  Morning trade      — single Gemini API session, one best trade.
+  09:50  Post-trade monitor  — quick check (one Gemini call max).
+  15:50  End-of-day         — save snapshot, send summary (no Gemini).
+  09:40  Crypto (1x/day)    — single crypto trade (one Gemini call).
 
-Goal: minimize Anthropic API spend by doing all heavy research in pure
+Goal: minimize Gemini API spend by doing all heavy research in pure
 Python overnight, then executing one high-conviction trade at open.
 
 Usage:
@@ -239,7 +239,7 @@ def run_crypto_session() -> None:
 
 def run_unified_session() -> None:
     """
-    09:35 ET — Unified trading session. ONE Claude API call for everything.
+    09:35 ET — Unified trading session. ONE Gemini API session for everything.
 
     Handles stocks, ETFs, crypto, and portfolio review in a single session.
     Multiple trades allowed across all asset classes.
@@ -542,11 +542,11 @@ def setup_schedule() -> None:
     Register daily jobs — unified trading to minimize API cost.
 
     Schedule (ET):
-      02:00  Overnight research  — deep Python analysis, NO Claude API
-      09:35  Unified session     — ONE Claude call: stocks + crypto + portfolio review
-      15:50  End-of-day summary  — snapshot + notification (no Claude)
+      02:00  Overnight research  — deep Python analysis, NO Gemini API
+      09:35  Unified session     — ONE Gemini session: stocks + crypto + portfolio review
+      15:50  End-of-day summary  — snapshot + notification (no Gemini)
 
-    Total Claude API calls per day: ~1 (down from 3, originally 15+).
+    Total Gemini API sessions per day: ~1 (down from 3, originally 15+).
     Portfolio state tracked locally — no API calls to check positions.
     """
     # Clear any previously registered jobs to prevent duplicates
@@ -597,12 +597,12 @@ def setup_schedule() -> None:
     for day in _fresh_weekdays():
         day.at(trade_time).do(run_unified_session)
 
-    # ── EOD summary (15:50 ET, weekdays only — no Claude call) ──
+    # ── EOD summary (15:50 ET, weekdays only — no Gemini call) ──
     eod_time = _et_to_local(15, 50)
     for day in _fresh_weekdays():
         day.at(eod_time).do(run_eod_summary)
 
-    # ── Evening emerging trends scan (18:00 ET, every day — no Claude call) ──
+    # ── Evening emerging trends scan (18:00 ET, every day — no Gemini call) ──
     trends_time = _et_to_local(18, 0)
     schedule.every().day.at(trends_time).do(run_evening_trends)
 
@@ -612,22 +612,22 @@ def setup_schedule() -> None:
 
     logger.info(
         f"Schedule configured (local times — ET offset {utc_offset_hours:+.0f}h from UTC):\n"
-        f"  {research_time} local  (02:00 ET) — Overnight research (NO Claude)\n"
-        f"  {trade_time} local  (09:35 ET) — Unified session: stocks+crypto+review (1 Claude call)\n"
-        f"  {eod_time} local  (15:50 ET) — EOD summary (no Claude)\n"
-        f"  {trends_time} local  (18:00 ET) — Emerging trends scan + Telegram (no Claude)\n"
+        f"  {research_time} local  (02:00 ET) — Overnight research (NO Gemini)\n"
+        f"  {trade_time} local  (09:35 ET) — Unified session: stocks+crypto+review (1 Gemini session)\n"
+        f"  {eod_time} local  (15:50 ET) — EOD summary (no Gemini)\n"
+        f"  {trends_time} local  (18:00 ET) — Emerging trends scan + Telegram (no Gemini)\n"
         f"  Portfolio state: local file (no API calls for positions)\n"
         f"  Trading: weekdays only (Mon-Fri), holidays auto-skipped"
     )
 
     print(
         f"\n[Scheduler] Jobs scheduled (local clock):\n"
-        f"  {research_time}  Overnight Research  (02:00 ET) — deep analysis, NO Claude API\n"
-        f"  {trade_time}  Unified Session     (09:35 ET) — stocks+crypto+review, 1 Claude call\n"
+        f"  {research_time}  Overnight Research  (02:00 ET) — deep analysis, NO Gemini API\n"
+        f"  {trade_time}  Unified Session     (09:35 ET) — stocks+crypto+review, 1 Gemini session\n"
         f"  {eod_time}  EOD Summary         (15:50 ET) — snapshot + notification\n"
         f"  {trends_time}  Emerging Trends     (18:00 ET) — next big thing scan + Telegram\n"
         f"  Total registered jobs: {len(all_jobs)}\n"
-        f"  Claude API calls/day: ~1 (down from 3, originally 15+)\n"
+        f"  Gemini API sessions/day: ~1 (down from 3, originally 15+)\n"
         f"  Portfolio: local state file (zero API calls for positions)\n"
     )
 
@@ -665,14 +665,14 @@ def main() -> None:
     logger.info("=" * 60)
     logger.info("Stock Trading Agent — Unified Scheduler starting up")
     logger.info(f"Python: {sys.version.split()[0]} | PID: {os.getpid()}")
-    logger.info(f"Mode: unified session (stocks+crypto+review), 1 Claude call/day")
+    logger.info(f"Mode: unified session (stocks+crypto+review), 1 Gemini session/day")
     logger.info("=" * 60)
 
     print("\n" + "=" * 60)
     print("  Stock Trading Agent — Unified Scheduler")
-    print(f"  Mode    : unified (stocks+crypto+review in 1 call)")
-    print(f"  Research: overnight (02:00 ET, no Claude API)")
-    print(f"  Trade   : unified (09:35 ET, 1 Claude call)")
+    print(f"  Mode    : unified (stocks+crypto+review in 1 session)")
+    print(f"  Research: overnight (02:00 ET, no Gemini API)")
+    print(f"  Trade   : unified (09:35 ET, 1 Gemini session)")
     print(f"  Portfolio: local state (no API calls for positions)")
     print(f"  Started : {datetime.now(ET).strftime('%Y-%m-%d %H:%M:%S %Z')}")
     print("  Press Ctrl+C to stop")
@@ -688,10 +688,10 @@ def main() -> None:
             f"Unified Trading Scheduler Started\n"
             f"Time: {datetime.now(ET).strftime('%Y-%m-%d %H:%M %Z')}\n"
             f"Schedule:\n"
-            f"  02:00 ET — Overnight research (NO Claude API)\n"
-            f"  09:35 ET — Unified session: stocks+crypto+review (1 Claude call)\n"
-            f"  15:50 ET — EOD summary (no Claude)\n"
-            f"Claude API calls/day: ~1 (down from 3, originally 15+)\n"
+            f"  02:00 ET — Overnight research (NO Gemini API)\n"
+            f"  09:35 ET — Unified session: stocks+crypto+review (1 Gemini session)\n"
+            f"  15:50 ET — EOD summary (no Gemini)\n"
+            f"Gemini API sessions/day: ~1 (down from 3, originally 15+)\n"
             f"Portfolio state: local file (zero API calls for positions)\n"
             f"Multiple trades: allowed per session\n"
             f"Notification channels: {channel_str}\n"

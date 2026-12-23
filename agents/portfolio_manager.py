@@ -21,7 +21,7 @@ from agents.risk_manager import RiskManager
 from tools.broker import get_portfolio, place_order, get_order_status, cancel_all_orders
 from tools.risk_manager import check_daily_loss
 from tools.notifier import notifier
-from config.settings import ANTHROPIC_API_KEY, PORTFOLIO_BUDGET
+from config.settings import GEMINI_API_KEY, ANTHROPIC_API_KEY, PORTFOLIO_BUDGET
 
 # Ensure logs directory exists
 os.makedirs("logs", exist_ok=True)
@@ -415,8 +415,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     print(f"Starting PortfolioManager session (type={args.type})...")
-    if not ANTHROPIC_API_KEY:
-        print("WARNING: ANTHROPIC_API_KEY not set — analyst agents will return empty recommendations")
+    api_key = GEMINI_API_KEY or ANTHROPIC_API_KEY
+    if not api_key:
+        print("WARNING: GEMINI_API_KEY not set — analyst agents will return empty recommendations")
 
     pm = PortfolioManager()
     result = pm.run_session(session_type=args.type)

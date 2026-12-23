@@ -16,7 +16,7 @@ if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from config.settings import MODEL, ANTHROPIC_API_KEY, MAX_DAILY_LOSS
+from config.settings import MODEL, GEMINI_API_KEY, ANTHROPIC_API_KEY, MAX_DAILY_LOSS
 from tools.broker import get_portfolio
 from tools.notifier import notifier
 from tools.risk_manager import clear_trailing_high
@@ -25,6 +25,21 @@ from tools.local_portfolio import get_portfolio_summary
 logger = logging.getLogger(__name__)
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def convert_tools_to_gemini(tools_list: list[dict]):
+    """Convert Anthropic tool schemas into Gemini FunctionDeclarations."""
+    from google.genai import types
+    function_declarations = []
+    for t in tools_list:
+        params = t.get("input_schema") or t.get("parameters") or {"type": "object", "properties": {}}
+        fd = types.FunctionDeclaration(
+            name=t["name"],
+            description=t.get("description", ""),
+            parameters=params,
+        )
+        function_declarations.append(fd)
+    return [types.Tool(function_declarations=function_declarations)]
 
 
 def execute_tool(name: str, tool_input: dict, tool_map: dict) -> str:
@@ -161,43 +176,74 @@ def run_agentic_loop(
     session_label: str = "Trading",
 ) -> None:
     """
-    Run the Claude agentic tool-use loop.
+    Run the Gemini agentic tool-use loop.
 
-    Falls back to a minimal demo if ANTHROPIC_API_KEY is not set.
+    Falls back to skipping if GEMINI_API_KEY is not set.
     """
-    if not ANTHROPIC_API_KEY:
-        print(f"\n[{session_label}] No ANTHROPIC_API_KEY — skipping.")
+    api_key = GEMINI_API_KEY or ANTHROPIC_API_KEY
+    if not api_key:
+        print(f"\n[{session_label}] No GEMINI_API_KEY — skipping.")
         logger.info(f"{session_label}: skipped (no API key)")
         return
 
-    from anthropic import Anthropic
-    client = Anthropic(api_key=ANTHROPIC_API_KEY)
+    from google import genai
+    from google.genai import types
 
-    # Inject local portfolio state so Claude doesn't need to call get_portfolio
+    client = genai.Client(api_key=api_key)
+
+    # Inject local portfolio state so model doesn't need to call get_portfolio
     portfolio_brief = get_portfolio_summary()
     if portfolio_brief:
         user_prompt = user_prompt + portfolio_brief
 
-    messages = [{"role": "user", "content": user_prompt}]
+    gemini_tools = convert_tools_to_gemini(tools)
+    config = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        tools=gemini_tools,
+        temperature=0.2,
+    )
+
+    contents = [types.Content(role="user", parts=[types.Part.from_text(text=user_prompt)])]
     logger.info(f"{session_label} session started")
 
     while True:
-        response = client.messages.create(
+        response = client.models.generate_content(
             model=MODEL,
-            max_tokens=4096,
-            system=system_prompt,
-            tools=tools,
-            messages=messages,
+            contents=contents,
+            config=config,
         )
 
-        messages.append({"role": "assistant", "content": response.content})
+        if response.candidates and response.candidates[0].content:
+            contents.append(response.candidates[0].content)
 
-        for block in response.content:
-            if block.type == "text":
-                print(f"\n[{session_label}] {block.text}", flush=True)
-                logger.info(f"{session_label}: {block.text}")
+        if response.text:
+            print(f"\n[{session_label}] {response.text}", flush=True)
+            logger.info(f"{session_label}: {response.text}")
 
-        if response.stop_reason == "end_turn":
+        function_calls = response.function_calls
+        if function_calls:
+            tool_response_parts = []
+            for fc in function_calls:
+                tool_name = fc.name
+                tool_args = dict(fc.args) if fc.args else {}
+                print(f"\n[Tool] {tool_name}({tool_args})")
+                result_str = execute_tool(tool_name, tool_args, tool_map)
+                print(f"[Result] {result_str}")
+                logger.info(f"Tool={tool_name} input={tool_args} result={result_str}")
+
+                try:
+                    res_payload = json.loads(result_str)
+                    if not isinstance(res_payload, dict):
+                        res_payload = {"result": res_payload}
+                except Exception:
+                    res_payload = {"result": result_str}
+
+                tool_response_parts.append(
+                    types.Part.from_function_response(name=tool_name, response=res_payload)
+                )
+
+            contents.append(types.Content(role="user", parts=tool_response_parts))
+        else:
             print(f"\n[{session_label} complete]")
             try:
                 portfolio_final = get_portfolio()
@@ -208,18 +254,3 @@ def run_agentic_loop(
             except Exception as exc:
                 logger.warning(f"Session summary notification failed: {exc}")
             break
-
-        if response.stop_reason == "tool_use":
-            tool_results = []
-            for block in response.content:
-                if block.type == "tool_use":
-                    print(f"\n[Tool] {block.name}({block.input})")
-                    result = execute_tool(block.name, block.input, tool_map)
-                    print(f"[Result] {result}")
-                    logger.info(f"Tool={block.name} input={block.input} result={result}")
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": result,
-                    })
-            messages.append({"role": "user", "content": tool_results})

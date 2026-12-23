@@ -19,7 +19,7 @@ if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from config.settings import MODEL, ANTHROPIC_API_KEY, MOCK_MODE, MAX_DAILY_LOSS
+from config.settings import MODEL, GEMINI_API_KEY, ANTHROPIC_API_KEY, MOCK_MODE, MAX_DAILY_LOSS
 from tools.market_data import get_stock_price, get_technical_indicators, get_news_headlines
 from tools.broker import get_portfolio, place_order, get_order_status, cancel_all_orders
 from tools.risk_manager import (
@@ -680,10 +680,10 @@ Never skip compute_trailing_stop for open positions."""
 
 def run_demo_mode(watchlist: list, starting_equity: float):
     """
-    Run a demo session that exercises all tools without calling Claude.
-    Used when ANTHROPIC_API_KEY is not set.
+    Run a demo session that exercises all tools without calling Gemini.
+    Used when GEMINI_API_KEY is not set.
     """
-    print("\n[Demo Mode] No ANTHROPIC_API_KEY found — running tool demo without Claude.\n")
+    print("\n[Demo Mode] No GEMINI_API_KEY found — running tool demo without Gemini.\n")
 
     print("=" * 60)
     print("1. Portfolio snapshot")
@@ -759,15 +759,19 @@ def run_demo_mode(watchlist: list, starting_equity: float):
 def run_trading_session(watchlist: list, starting_equity: float):
     """
     Run one trading session for the given watchlist.
-    Uses Claude's agentic loop (tool use) to research and trade autonomously.
-    Falls back to demo mode if ANTHROPIC_API_KEY is not set.
+    Uses Gemini's agentic loop (tool use) to research and trade autonomously.
+    Falls back to demo mode if GEMINI_API_KEY is not set.
     """
-    if not ANTHROPIC_API_KEY:
+    api_key = GEMINI_API_KEY or ANTHROPIC_API_KEY
+    if not api_key:
         run_demo_mode(watchlist, starting_equity)
         return
 
-    from anthropic import Anthropic
-    client = Anthropic(api_key=ANTHROPIC_API_KEY)
+    from google import genai
+    from google.genai import types
+    from agents.agent_base import convert_tools_to_gemini
+
+    client = genai.Client(api_key=api_key)
 
     # Load pre-computed signals from the analysis agent (if available)
     signals_brief = ""
@@ -850,32 +854,56 @@ def run_trading_session(watchlist: list, starting_equity: float):
         f"{signals_brief}"
     )
 
-    messages = [{"role": "user", "content": user_prompt}]
+    gemini_tools = convert_tools_to_gemini(TOOLS)
+    config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        tools=gemini_tools,
+        temperature=0.2,
+    )
+
+    contents = [types.Content(role="user", parts=[types.Part.from_text(text=user_prompt)])]
     logger.info(f"Session started | watchlist={watchlist}")
 
     # Agentic loop
     while True:
-        response = client.messages.create(
+        response = client.models.generate_content(
             model=MODEL,
-            max_tokens=4096,
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
-            messages=messages,
+            contents=contents,
+            config=config,
         )
 
-        # Append assistant response
-        messages.append({"role": "assistant", "content": response.content})
+        if response.candidates and response.candidates[0].content:
+            contents.append(response.candidates[0].content)
 
-        # Print text blocks
-        for block in response.content:
-            if block.type == "text":
-                print(f"\n[Agent] {block.text}", flush=True)
-                logger.info(f"Agent: {block.text}")
+        if response.text:
+            print(f"\n[Agent] {response.text}", flush=True)
+            logger.info(f"Agent: {response.text}")
 
-        # Done
-        if response.stop_reason == "end_turn":
+        function_calls = response.function_calls
+        if function_calls:
+            tool_response_parts = []
+            for fc in function_calls:
+                tool_name = fc.name
+                tool_args = dict(fc.args) if fc.args else {}
+                print(f"\n[Tool] {tool_name}({tool_args})")
+                result_str = execute_tool(tool_name, tool_args)
+                print(f"[Result] {result_str}")
+                logger.info(f"Tool={tool_name} input={tool_args} result={result_str}")
+
+                try:
+                    res_payload = json.loads(result_str)
+                    if not isinstance(res_payload, dict):
+                        res_payload = {"result": res_payload}
+                except Exception:
+                    res_payload = {"result": result_str}
+
+                tool_response_parts.append(
+                    types.Part.from_function_response(name=tool_name, response=res_payload)
+                )
+
+            contents.append(types.Content(role="user", parts=tool_response_parts))
+        else:
             print("\n[Session complete]")
-            # Send session summary notification
             try:
                 portfolio_final = get_portfolio()
                 notifier.send_session_summary(
@@ -885,19 +913,3 @@ def run_trading_session(watchlist: list, starting_equity: float):
             except Exception as exc:
                 logger.warning(f"Session summary notification failed: {exc}")
             break
-
-        # Execute tool calls
-        if response.stop_reason == "tool_use":
-            tool_results = []
-            for block in response.content:
-                if block.type == "tool_use":
-                    print(f"\n[Tool] {block.name}({block.input})")
-                    result = execute_tool(block.name, block.input)
-                    print(f"[Result] {result}")
-                    logger.info(f"Tool={block.name} input={block.input} result={result}")
-                    tool_results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": result,
-                    })
-            messages.append({"role": "user", "content": tool_results})

@@ -23,7 +23,7 @@ import requests
 logger = logging.getLogger("local_llm")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "gemma3:27b"
+MODEL = "phi4:latest"
 TIMEOUT = 120  # seconds — 27B model needs time for longer responses
 
 # Cache to avoid re-analyzing the same stock within a cycle

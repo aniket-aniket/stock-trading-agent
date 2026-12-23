@@ -14,7 +14,7 @@ print("""
   SYSTEM FLOW:
 
   [Web Sources] --> [ANALYSIS AGENT] --> signals.json --> [TRADING AGENT] --> [BROKER]
-   SEC/Reddit/       (always running)    (pre-computed     (Claude API)      (Alpaca)
+   SEC/Reddit/       (always running)    (pre-computed     (Gemini API)      (Alpaca)
    Finviz/GitHub      scans every 10m     strategy)         5x/day stocks     buy/sell
    yfinance/macro                                           6x/day crypto
 """)

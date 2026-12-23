@@ -1,5 +1,5 @@
 """
-Crypto Trading Agent — Claude agentic loop specialized for cryptocurrency.
+Crypto Trading Agent — Gemini agentic loop specialized for cryptocurrency.
 
 Handles BTC, ETH, SOL, XRP, and other top crypto by market cap.
 Does NOT trade stocks or ETFs (separate agent handles those).
