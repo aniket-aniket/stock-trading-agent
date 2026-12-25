@@ -444,7 +444,7 @@ HOLD — the Nokia test:
   Grade D/F + crowd selling = they're RIGHT. Exit.
 
 NO BUY conditions:
-  - If ALL pre-computed signals show low conviction (< 0.15), do NOT force a trade. Cash is a position.
+  - If ALL pre-computed signals show low conviction (< 0.15 after the cycle multiplier), do NOT force a trade. Cash is a position.
   - If daily loss limit already close to breach, SKIP buying.
   - If no Grade A/B stocks in signals, do NOT buy Grade C/D/F just to trade.
 
@@ -484,7 +484,8 @@ Second opinion gate — GPU LLM review:
 
 Position sizing — Tharp's %R:
 - ALWAYS call get_cycle_positioning_score at session start.
-  Multiply base conviction by cycle multiplier (0.4x to 1.5x).
+  Signal conv values are BASE convictions. Multiply by the cycle multiplier (0.4x to 1.5x)
+  exactly once, then cap at the grade's conviction limit (never above 0.50).
 - Pass stop_loss_pct and health_grade to compute_position_size.
   Risks exactly 1% of equity per trade. Mathematically optimal.
 

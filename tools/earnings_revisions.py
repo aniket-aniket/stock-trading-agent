@@ -29,6 +29,8 @@ from datetime import datetime, timedelta, timezone
 
 import yfinance as yf
 
+from tools.price_data import drop_missing_closes
+
 logger = logging.getLogger("earnings_revisions")
 
 # ── Cache ────────────────────────────────────────────────────────────────────
@@ -185,7 +187,7 @@ def _compute_price_target_upside(ticker) -> dict:
 
         # Fallback: pull from recent history
         if current is None:
-            hist = ticker.history(period="2d")
+            hist = drop_missing_closes(ticker.history(period="2d"))
             if hist is not None and not hist.empty:
                 current = float(hist["Close"].iloc[-1])
 

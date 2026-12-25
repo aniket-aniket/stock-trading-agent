@@ -12,6 +12,8 @@ if sys.stdout.encoding != "utf-8":
 import yfinance as yf
 import pandas as pd
 
+from tools.price_data import drop_missing_closes
+
 logger = logging.getLogger(__name__)
 
 # Macro tickers used across multiple functions
@@ -46,7 +48,7 @@ def _safe_price(ticker_symbol: str) -> float | None:
         info = ticker.info or {}
         price = info.get("currentPrice") or info.get("regularMarketPrice")
         if price is None:
-            hist = ticker.history(period="2d")
+            hist = drop_missing_closes(ticker.history(period="2d"))
             if not hist.empty:
                 price = float(hist["Close"].iloc[-1])
         return round(float(price), 4) if price is not None else None
@@ -58,7 +60,7 @@ def _safe_price(ticker_symbol: str) -> float | None:
 def _daily_change_pct(ticker_symbol: str) -> float | None:
     """Compute daily change % from the last two closing prices."""
     try:
-        hist = yf.download(ticker_symbol, period="5d", progress=False, auto_adjust=True)
+        hist = drop_missing_closes(yf.download(ticker_symbol, period="5d", progress=False, auto_adjust=True))
         if isinstance(hist.columns, pd.MultiIndex):
             hist.columns = hist.columns.get_level_values(0)
         close = hist["Close"].squeeze()
@@ -144,9 +146,9 @@ def get_fear_greed_index() -> dict:
 
         # Component 2: S&P 500 vs its 50-day SMA (above = greed, below = fear)
         try:
-            sp_hist = yf.download(
+            sp_hist = drop_missing_closes(yf.download(
                 _MACRO_TICKERS["sp500"], period="3mo", progress=False, auto_adjust=True
-            )
+            ))
             if isinstance(sp_hist.columns, pd.MultiIndex):
                 sp_hist.columns = sp_hist.columns.get_level_values(0)
             sp_close = sp_hist["Close"].squeeze()

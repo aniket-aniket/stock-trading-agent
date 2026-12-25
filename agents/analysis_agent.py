@@ -29,6 +29,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from tools.price_data import drop_missing_closes
 from tools.market_data import get_stock_price, get_technical_indicators
 from tools.stock_screener import build_dynamic_watchlist, get_sp500_constituents
 from tools.web_intelligence import scan_emerging_stocks, get_social_buzz, scan_breakthrough_news
@@ -102,7 +103,7 @@ def analyze_historical_patterns(symbol: str, years: int = 5) -> dict:
     try:
         import numpy as np
         yf_sym = symbol.replace("/", "-")
-        df = yf.download(yf_sym, period=f"{years}y", progress=False, auto_adjust=True)
+        df = drop_missing_closes(yf.download(yf_sym, period=f"{years}y", progress=False, auto_adjust=True))
         if df.empty or len(df) < 200:
             return {}
 
@@ -892,16 +893,9 @@ def run_analysis_cycle() -> dict:
     watches = [s for s in all_signals if s["action"] == "watch"]
     sells = [s for s in all_signals if s["action"] in ("sell", "partial_sell")]
 
-    # Apply cycle conviction multiplier to all buy signals
-    for sig in all_signals:
-        if sig["action"] in ("buy", "strong_buy"):
-            orig = sig["conviction"]
-            sig["conviction"] = round(min(orig * cycle_mult, 0.5), 3)
-            if cycle_mult != 1.0:
-                sig["reasons"].append(
-                    f"Cycle {cycle.get('zone', '?')} ({cycle.get('score', '?')}/100): "
-                    f"conviction {orig:.2f} x {cycle_mult}x = {sig['conviction']:.3f}"
-                )
+    # Convictions are saved BEFORE the cycle multiplier. The trading agent applies
+    # it once, using the live score at trade time. Applying it here as well would
+    # square it (0.7x -> 0.49x in greed, 1.5x -> 2.25x in extreme fear).
 
     # 12. Build strategy output
     strategy = {

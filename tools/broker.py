@@ -11,6 +11,7 @@ import time as _time
 from datetime import datetime, timezone
 from config.settings import ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_BASE_URL, PORTFOLIO_BUDGET
 from tools.local_portfolio import record_trade, sync_from_broker, load_state
+from tools.price_data import drop_missing_closes
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class MockBroker:
             info = ticker.info or {}
             price = info.get("currentPrice") or info.get("regularMarketPrice")
             if price is None:
-                hist = ticker.history(period="2d")
+                hist = drop_missing_closes(ticker.history(period="2d"))
                 if not hist.empty:
                     price = float(hist["Close"].iloc[-1])
             return float(price) if price else 100.0  # fallback

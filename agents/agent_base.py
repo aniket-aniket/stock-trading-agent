@@ -128,6 +128,9 @@ def load_precomputed_signals(asset_filter: str = None) -> str:
                 f"conviction_multiplier={cycle.get('conviction_multiplier', 1.0)}x — "
                 f"{cycle.get('action', '')}"
             )
+        parts.append(
+            "conv = BASE conviction, BEFORE the cycle multiplier. Apply the multiplier exactly once."
+        )
 
         if strong_buys:
             parts.append(f"\nSTRONG BUYS ({len(strong_buys)}) — act on these FIRST:")

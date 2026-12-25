@@ -19,6 +19,8 @@ from typing import Any
 
 import yfinance as yf
 
+from tools.price_data import drop_missing_closes
+
 logger = logging.getLogger("options_flow")
 
 # ── Cache ────────────────────────────────────────────────────────────────────
@@ -361,7 +363,7 @@ def get_options_flow(symbol: str) -> dict:
         info = ticker.info or {}
         current_price = info.get("currentPrice") or info.get("regularMarketPrice")
         if current_price is None:
-            hist = ticker.history(period="2d")
+            hist = drop_missing_closes(ticker.history(period="2d"))
             if not hist.empty:
                 current_price = float(hist["Close"].iloc[-1])
 

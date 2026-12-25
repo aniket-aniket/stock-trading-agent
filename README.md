@@ -327,7 +327,7 @@ pip install pytest
 python -m pytest
 ```
 
-Tests live in `tests/` (`test_all.py`, `test_notifier.py`, `test_scheduler_utils.py`). The market data tests in `test_all.py` need a network connection. The `MockBroker` makes the trade path fully testable without any real broker connection.
+Tests live in `tests/` (`test_all.py`, `test_notifier.py`, `test_scheduler_utils.py`). The market data tests in `test_all.py` need a network connection. `conftest.py` isolates every run: `.env` is ignored, state files go to a temporary folder, and connections to Alpaca, Gemini and the notification services are blocked. The `MockBroker` makes the trade path fully testable without any real broker connection.
 
 ---
 

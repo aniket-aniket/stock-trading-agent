@@ -8,6 +8,8 @@ import logging
 import yfinance as yf
 import pandas as pd
 
+from tools.price_data import drop_missing_closes
+
 logger = logging.getLogger(__name__)
 
 
@@ -24,7 +26,7 @@ def is_crypto(symbol: str) -> bool:
 def _get_price_from_history(yf_symbol: str) -> float | None:
     """Fetch latest closing price from yfinance history (secondary source)."""
     try:
-        hist = yf.download(yf_symbol, period="5d", progress=False, auto_adjust=True)
+        hist = drop_missing_closes(yf.download(yf_symbol, period="5d", progress=False, auto_adjust=True))
         if hist.empty:
             return None
         if isinstance(hist.columns, pd.MultiIndex):
@@ -92,7 +94,7 @@ def get_stock_price(symbol: str) -> dict:
 
         # Fallback within source 1: ticker.history
         if price_info is None:
-            hist = ticker.history(period="2d")
+            hist = drop_missing_closes(ticker.history(period="2d"))
             if not hist.empty:
                 price_info = float(hist["Close"].iloc[-1])
 
@@ -122,7 +124,7 @@ def get_technical_indicators(symbol: str, period: str = "3mo") -> dict:
     """Compute RSI, MACD, and moving averages for a symbol (stocks and crypto)."""
     try:
         yf_symbol = _to_yfinance_symbol(symbol)
-        df = yf.download(yf_symbol, period=period, progress=False, auto_adjust=True)
+        df = drop_missing_closes(yf.download(yf_symbol, period=period, progress=False, auto_adjust=True))
         if df.empty:
             return {"symbol": symbol, "error": "No price history returned"}
 
@@ -130,9 +132,7 @@ def get_technical_indicators(symbol: str, period: str = "3mo") -> dict:
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
 
-        # Yahoo can return an empty row for the latest day, which would make
-        # every indicator below NaN.
-        close = df["Close"].squeeze().dropna()
+        close = df["Close"].squeeze()
 
         if len(close) < 50:
             return {"symbol": symbol, "error": f"Insufficient data: only {len(close)} rows"}

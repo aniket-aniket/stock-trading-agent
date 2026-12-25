@@ -24,6 +24,8 @@ from typing import Optional
 import pandas as pd
 import yfinance as yf
 
+from tools.price_data import drop_missing_closes
+
 logger = logging.getLogger("sector_rotation")
 
 # ── Sector ETF universe ─────────────────────────────────────────────────────
@@ -62,7 +64,7 @@ _LATE_CYCLE_SECTORS = {"Energy", "Materials"}
 def _download_history(ticker: str, period: str = "3mo") -> Optional[pd.DataFrame]:
     """Download daily OHLCV for a single ticker, returning a flat DataFrame."""
     try:
-        df = yf.download(ticker, period=period, progress=False, auto_adjust=True)
+        df = drop_missing_closes(yf.download(ticker, period=period, progress=False, auto_adjust=True))
         if df.empty:
             return None
         # Flatten MultiIndex columns produced by yfinance batch downloads

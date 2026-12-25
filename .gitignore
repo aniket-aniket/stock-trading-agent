@@ -21,6 +21,10 @@ data/portfolio_state.json.tmp
 # Data — all runtime caches and state (regenerated automatically)
 data/*.json
 
+# Recorded paper-trading results (personal; keep the script)
+results/*
+!results/record_profit.py
+
 # IDE
 .vscode/
 .idea/

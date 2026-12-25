@@ -17,7 +17,7 @@ warnings.filterwarnings("ignore", message=".*Timestamp.utcnow is deprecated.*")
 
 # Explicitly load .env from the project root, not the current working directory.
 # The scheduler runs as a background process whose cwd may not be the project root.
-# Environment variables still override the defaults below.
+# Secrets live only in .env (gitignored). Never write real keys in this file.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(_PROJECT_ROOT, ".env"), override=True)
 

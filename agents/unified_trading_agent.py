@@ -469,7 +469,7 @@ SELL rules (all assets):
   Grade D/F → exit on any bounce.
 
 NO BUY conditions:
-  - All signals low conviction (< 0.15) → cash is a position, don't force trades.
+  - All signals low conviction (< 0.15 after the cycle multiplier) → cash is a position, don't force trades.
   - Daily loss close to 2% breach → SKIP buying.
   - No Grade A/B stocks + no oversold crypto → stand aside.
 
@@ -484,7 +484,8 @@ Second opinion gate — GPU LLM review:
 
 Position sizing — Tharp's %R:
   Call get_cycle_positioning_score at session start.
-  Multiply base conviction by cycle multiplier (0.4x to 1.5x).
+  Signal conv values are BASE convictions. Multiply by the cycle multiplier (0.4x to 1.5x)
+  exactly once, then cap at the grade's conviction limit (never above 0.50).
   Risks exactly 1% of equity per trade.
 
 ORDER EXECUTION & STATUS RULES:
