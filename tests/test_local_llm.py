@@ -47,6 +47,14 @@ def test_second_opinion_request_and_answer(ollama):
     assert set(sent[0]["format"]["required"]) >= {"approve", "suggestion", "reasoning"}
 
 
+def test_model_is_not_shown_the_score(ollama):
+    """It counted a normal 0.17 against the trade as "low conviction"."""
+    sent = ollama(json.dumps({"approve": True}))
+    local_llm.second_opinion("TSLA", "BUY", 0.1694, "Uptrend", "B", 42.8)
+    request = sent[0]["prompt"].lower() + str(sent[0]["format"])
+    assert "conviction" not in request and "0.17" not in request
+
+
 @pytest.mark.parametrize("answer,status", [("", 200), ("{cut off", 200), (None, 404)])
 def test_unusable_answer_counts_as_no_answer(ollama, answer, status):
     ollama(answer, status=status)

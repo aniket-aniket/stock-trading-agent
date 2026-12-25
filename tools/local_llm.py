@@ -49,7 +49,7 @@ _ANALYSIS_SCHEMA = _json_schema(
 )
 _OPINION_SCHEMA = _json_schema(
     reasoning={"type": "string"}, red_flags=_TEXT_LIST,
-    approve={"type": "boolean"}, modified_conviction=_FRACTION,
+    approve={"type": "boolean"},
     suggestion=_choice("proceed", "reduce_size", "wait", "skip"),
 )
 
@@ -243,26 +243,29 @@ def second_opinion(symbol: str, proposed_action: str, conviction: float,
 
     Returns whether it agrees, disagrees, or wants to modify the trade.
     This catches blind spots in the rule-based system.
+
+    The model is not shown the conviction. Fixed rules set it on a 0.15-0.50 scale, and
+    the model counted low scores against a trade even when told that scale.
     """
     prompt = f"""You are a risk-aware trading supervisor. The automated system proposes this trade:
 
 Symbol: {symbol}
 Proposed Action: {proposed_action}
-Conviction: {conviction:.2f}
 Reasoning: {reasoning}
 Fundamental Grade: {health_grade}
 RSI: {rsi}
 
-Should this trade proceed? Consider:
+Should this trade proceed? Judge the evidence:
 1. Is the reasoning sound or is it pattern-matching without real insight?
 2. Is this a value trap (cheap for a reason)?
-3. Does the conviction match the evidence strength?
-4. Any red flags the system might be missing?
+3. Any red flags the system might be missing?
+
+Risk rules already keep every order small. Suggest "reduce_size" only for a specific,
+serious risk in the evidence above, not because some information is missing.
 
 Respond in this EXACT JSON format:
 {{
   "approve": true or false,
-  "modified_conviction": 0.0 to 1.0,
   "reasoning": "one sentence — why approve or reject",
   "red_flags": ["flag 1"] or [],
   "suggestion": "proceed" or "reduce_size" or "wait" or "skip"
