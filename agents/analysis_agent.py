@@ -29,6 +29,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+from tools.crypto_signals import base_score
 from tools.price_data import drop_missing_closes
 from tools.market_data import get_stock_price, get_technical_indicators
 from tools.stock_screener import build_dynamic_watchlist, get_sp500_constituents
@@ -370,6 +371,29 @@ def scan_technicals(symbols: list[str]) -> list[dict]:
     return signals
 
 
+# ── Crypto scanner ────────────────────────────────────────────────────────
+
+def scan_crypto(symbols: list[str], macro: dict) -> list[dict]:
+    """Find crypto that meets a buy rule. The score is checked again on live data before buying."""
+    signals = []
+    for symbol in symbols:
+        if "/USD" not in symbol:
+            continue
+        tech = get_technical_indicators(symbol)
+        conviction, reason = base_score(symbol, tech, macro.get("regime", "unknown"), macro.get("vix"))
+        if conviction:
+            signals.append({
+                "symbol": symbol,
+                "price": tech.get("current_price"),
+                "rsi": tech.get("rsi_14"),
+                "signals": [SIGNAL_CAPITULATION if tech["rsi_14"] < 25 else SIGNAL_OVERSOLD],
+                "conviction": conviction,
+                "action": "buy",
+                "reasons": [reason],
+            })
+    return signals
+
+
 # ── Earnings scanner ──────────────────────────────────────────────────────
 
 def scan_earnings_signals(symbols: list[str]) -> list[dict]:
@@ -477,10 +501,11 @@ def scan_macro() -> dict:
         macro = get_macro_snapshot()
         fg = get_fear_greed_index()
         return {
-            "regime": macro.get("regime", "unknown"),
-            "vix": macro.get("vix", 0),
-            "sp500_change": macro.get("sp500_change_pct", 0),
-            "ten_year_yield": macro.get("ten_year_yield", 0),
+            "regime": macro.get("market_regime", "unknown"),
+            # None when unavailable: a 0 would read as a real value
+            "vix": macro.get("vix"),
+            "sp500_change": macro.get("sp500_daily_change_pct"),
+            "ten_year_yield": macro.get("treasury_10y_yield"),
             "fear_greed": fg.get("score", 50),
             "fear_greed_label": fg.get("label", "neutral"),
             "scanned_at": datetime.now(ET).isoformat(),
@@ -534,7 +559,7 @@ def run_analysis_cycle() -> dict:
 
     if full_scan_age >= 5 or not existing.get("all_signals"):
         # Full technical scan
-        tech_signals = scan_technicals(all_symbols)
+        tech_signals = scan_technicals(all_symbols) + scan_crypto(all_symbols, macro)
         logger.info(f"Technical scan (FULL): {len(tech_signals)} signals from {len(all_symbols)} symbols")
         is_full_scan = True
     else:

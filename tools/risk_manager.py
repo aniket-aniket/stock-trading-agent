@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 RISK_PER_TRADE = 0.01      # 1% of equity risked per trade (Tharp's %R)
 TRAILING_STOP_PCT = 0.12   # 12% trailing stop (tightened by grade)
+MIN_CONVICTION = 0.15      # weakest signal worth buying, after the cycle multiplier
 
 # ── High-water mark persistence ──────────────────────────────────────────────
 
@@ -81,6 +82,12 @@ def check_daily_loss(starting_equity: float, current_equity: float) -> dict:
     }
 
 
+def meets_min_conviction(conviction: float | None) -> bool:
+    """True if a buy signal is strong enough to act on. Missing or NaN counts as too weak."""
+    # Rounded so that e.g. 0.5 x 0.3 is not refused over float error
+    return conviction is not None and round(conviction, 6) >= MIN_CONVICTION
+
+
 def compute_position_size(price: float, portfolio_equity: float, conviction: float = 0.5,
                           fractional: bool = False, stop_loss_pct: float = 7.0,
                           health_grade: str = "B") -> dict:
@@ -102,7 +109,8 @@ def compute_position_size(price: float, portfolio_equity: float, conviction: flo
     portfolio_equity : float
         Total portfolio equity
     conviction : float
-        0.0 to 1.0 — scales the position up/down from the %R base
+        0.0 to 1.0 — scales the position up/down from the %R base.
+        Below MIN_CONVICTION the size is 0.
     fractional : bool
         True for crypto (allows decimal quantities)
     stop_loss_pct : float
@@ -130,6 +138,18 @@ def compute_position_size(price: float, portfolio_equity: float, conviction: flo
             "risk_dollars": 0,
             "stop_loss_pct": stop_loss_pct,
             "max_position_pct": 0,
+        }
+
+    if not meets_min_conviction(conviction):
+        return {
+            "recommended_qty": 0,
+            "estimated_cost": 0,
+            "conviction": conviction,
+            "method": "BLOCKED",
+            "reason": f"Conviction {conviction} is below the {MIN_CONVICTION} minimum — skip this buy",
+            "risk_dollars": 0,
+            "stop_loss_pct": stop_loss_pct,
+            "max_position_pct": round(max_pct * 100, 1),
         }
 
     # Tharp's %R: risk exactly 1% of equity

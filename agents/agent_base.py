@@ -89,6 +89,15 @@ def format_open_orders(open_orders: list[dict] | None) -> str:
     return "\n".join(lines)
 
 
+def read_signals() -> dict:
+    """The saved research, or an empty dict if none exists."""
+    signals_path = os.path.join(_ROOT, "data", "signals.json")
+    if not os.path.exists(signals_path):
+        return {}
+    with open(signals_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_precomputed_signals(asset_filter: str = None) -> str:
     """
     Load pre-computed signals from data/signals.json and return a formatted
@@ -102,12 +111,9 @@ def load_precomputed_signals(asset_filter: str = None) -> str:
         None — all signals
     """
     try:
-        signals_path = os.path.join(_ROOT, "data", "signals.json")
-        if not os.path.exists(signals_path):
+        data = read_signals()
+        if not data:
             return ""
-
-        with open(signals_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
 
         macro = data.get("macro", {})
         cycle = data.get("cycle", {})

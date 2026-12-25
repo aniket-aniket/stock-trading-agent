@@ -80,7 +80,8 @@ def get_macro_snapshot() -> dict:
     """Fetch all macro indicators in one call and derive a market regime.
 
     Returns a dict with VIX, 10Y yield, USD index, oil, gold, S&P 500,
-    and an overall market_regime: "risk_on", "cautious", or "risk_off".
+    and an overall market_regime: "risk_on", "cautious", "risk_off",
+    or "unknown" when the VIX is unavailable.
     """
     try:
         vix = _safe_price(_MACRO_TICKERS["vix"])
@@ -104,9 +105,11 @@ def get_macro_snapshot() -> dict:
             vix_status = "unknown"
 
         # Derive market regime
-        if vix is not None and vix > 30:
+        if vix is None:
+            market_regime = "unknown"
+        elif vix > 30:
             market_regime = "risk_off"
-        elif vix is not None and vix > 20:
+        elif vix > 20:
             market_regime = "cautious"
         else:
             market_regime = "risk_on"

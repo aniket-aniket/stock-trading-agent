@@ -84,6 +84,7 @@ Everything is data-driven and dynamic:
 | Local state | `tools/local_portfolio.py` | Atomic JSON persistence of cash/positions/trade history. |
 | Risk | `tools/risk_manager.py` | Position sizing (Tharp's %R), trailing stops, daily-loss halt, cycle scoring. |
 | Watchlist | `tools/stock_screener.py`, `config/instruments.py` | Dynamic universe construction. |
+| Buy scores | `agents/buy_gate.py`, `tools/crypto_signals.py` | Every buy must pass a score set in code: stocks from research less than 24 hours old, crypto from fixed rules. The AI cannot change it. |
 | Data tools | `tools/market_data.py`, `macro_data.py`, `earnings_*.py`, `insider_tracker.py`, `options_flow.py`, `sector_rotation.py`, `web_intelligence.py`, `fundamental_health.py` | Free-source market intelligence. |
 | Notifications | `tools/notifier.py` | Telegram / Email / Pushover dispatch (all optional). |
 | Resilience | `watchdog.py`, `*.bat` | Windows Task Scheduler watchdog that restarts the scheduler if it dies. |

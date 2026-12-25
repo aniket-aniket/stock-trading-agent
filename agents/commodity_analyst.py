@@ -123,9 +123,9 @@ def analyze(watchlist: list, macro_brief: dict, portfolio: dict) -> list[dict]:
 Market regime: {macro_regime}
 VIX: {macro_snapshot.get('vix', 'N/A')}
 Fear/Greed score: {fear_greed.get('score', 'N/A')} ({fear_greed.get('label', 'N/A')})
-10Y Treasury yield: {macro_snapshot.get('treasury_10y', 'N/A')}
+10Y Treasury yield: {macro_snapshot.get('treasury_10y_yield', 'N/A')}
 USD index: {macro_snapshot.get('usd_index', 'N/A')}
-Oil price: {macro_snapshot.get('oil', 'N/A')}
+Oil price: {macro_snapshot.get('oil_wti', 'N/A')}
 Gold price: {macro_snapshot.get('gold', 'N/A')}
 S&P 500 daily change: {macro_snapshot.get('sp500_daily_change_pct', 'N/A')}%
 Equity futures sentiment: {futures.get('equity_futures_sentiment', 'N/A')}

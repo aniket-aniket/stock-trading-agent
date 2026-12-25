@@ -28,6 +28,7 @@ from tools.sector_rotation import is_sector_favorable
 from tools.earnings_revisions import get_estimate_momentum
 
 from agents.agent_base import load_precomputed_signals, run_agentic_loop
+from agents.buy_gate import check_buy, score_buys
 
 # ── Tool definitions — ALL tools (stocks + crypto + portfolio) ───────────────
 
@@ -89,7 +90,7 @@ TOOLS = [
         "name": "compute_position_size",
         "description": (
             "Compute position size using Tharp's %R method — risks exactly 1% of equity per trade. "
-            "For crypto, ALWAYS pass fractional=true and stop_loss_pct=10. "
+            "For crypto, ALWAYS pass fractional=true and the stop_loss_pct from score_buys. "
             "For stocks, pass stop_loss_pct=7 and health_grade."
         ),
         "input_schema": {
@@ -97,12 +98,12 @@ TOOLS = [
             "properties": {
                 "price": {"type": "number"},
                 "portfolio_equity": {"type": "number"},
-                "conviction": {"type": "number", "description": "0.0-1.0. Multiply by cycle conviction_multiplier."},
+                "conviction": {"type": "number", "description": "The conviction from score_buys, unchanged."},
                 "fractional": {"type": "boolean", "description": "Set true for crypto", "default": False},
                 "stop_loss_pct": {"type": "number", "description": "Stop-loss %. Stocks: 7, Crypto: 10.", "default": 7.0},
                 "health_grade": {"type": "string", "description": "Grade A/B/C/D/F (stocks only)", "default": "B"},
             },
-            "required": ["price", "portfolio_equity"],
+            "required": ["price", "portfolio_equity", "conviction"],
         },
     },
     {
@@ -118,11 +119,26 @@ TOOLS = [
         },
     },
     {
+        "name": "score_buys",
+        "description": (
+            "Get the official buy score for stocks, ETFs and crypto: buy_allowed, conviction (cycle multiplier "
+            "already applied), reason and stop_loss_pct. place_order refuses any buy that fails it or is "
+            "larger than its score allows."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"}, "description": "e.g. HD, SPY, BTC/USD"},
+            },
+            "required": ["symbols"],
+        },
+    },
+    {
         "name": "place_order",
         "description": (
             "Place a buy or sell order for any symbol (stocks, ETFs, crypto). "
             "Use fractional quantities for crypto (e.g. 0.05 BTC). "
-            "Always validate risk first."
+            "Always validate risk first. Buys are checked against score_buys; sells are not."
         ),
         "input_schema": {
             "type": "object",
@@ -339,6 +355,13 @@ TOOLS = [
 
 # ── Tool dispatcher ──────────────────────────────────────────────────────────
 
+def _place_order(symbol: str, qty: float, side: str, order_type: str = "market", **_ignored) -> dict:
+    """Place an order. Buys must pass the official score; sells always go through (stop-losses)."""
+    if side.lower() != "sell":
+        check_buy(symbol, qty)
+    return place_order(symbol=symbol, qty=qty, side=side, order_type=order_type)
+
+
 TOOL_MAP = {
     "get_stock_price": lambda i: get_stock_price(**i),
     "get_technical_indicators": lambda i: get_technical_indicators(**i),
@@ -347,7 +370,8 @@ TOOL_MAP = {
     "check_position_size": lambda i: check_position_size(**i),
     "compute_position_size": lambda i: compute_position_size(**i),
     "check_daily_loss": lambda i: check_daily_loss(**i),
-    "place_order": lambda i: place_order(**i),
+    "score_buys": lambda i: score_buys(**i),
+    "place_order": lambda i: _place_order(**i),
     "get_order_status": lambda i: get_order_status(**i),
     "cancel_open_buys": lambda _: cancel_open_buys(),
     "get_macro_snapshot": lambda _: get_macro_snapshot(),
@@ -401,9 +425,10 @@ STEP 3: Check trailing stops on ALL existing positions (stocks AND crypto).
 
 STEP 4: Pick your BEST opportunities — may be multiple stocks and/or crypto.
   - Rank all signals (strong_buys first, then buys) across stocks AND crypto.
+  - Call score_buys once with your candidates plus the crypto watchlist. Only buy_allowed=true may be bought.
+    You decide WHICH of those to buy. You never set or change a conviction.
   - Select the top 2-5 picks based on conviction scores.
   - For stocks: prefer Grade A/B, multi-signal convergence.
-  - For crypto: prefer RSI < 45, bullish MACD, risk-on macro.
   - You may buy multiple stocks AND multiple crypto in one session.
   - Skip any symbol that already has a buy in WAITING ORDERS. Treat the cash for waiting buys as spent.
 
@@ -412,7 +437,7 @@ STEP 5: For each pick, execute the trade:
 STOCKS:
   a) Call get_fundamental_health (confirm grade)
   b) Call second_opinion (GPU LLM gate)
-  c) Call compute_position_size with stop_loss_pct=7, health_grade
+  c) Call compute_position_size with the conviction, stop_loss_pct and health_grade from score_buys.
   d) Call check_position_size
   e) Call place_order
   f) Inspect the result from place_order:
@@ -424,9 +449,10 @@ STOCKS:
        or it appears in get_portfolio.
 
 CRYPTO:
-  a) Quick price + technicals check
+  a) Use the score_buys result.
   b) Call second_opinion (GPU LLM gate)
-  c) Call compute_position_size with fractional=true, stop_loss_pct=10
+  c) Call compute_position_size with fractional=true and the conviction, price and stop_loss_pct from
+     score_buys.
   d) Call check_position_size
   e) Call place_order
   f) Inspect the result from place_order:
@@ -439,7 +465,7 @@ STEP 6: Portfolio review after all trades.
 - Call get_portfolio AFTER all order attempts to obtain the broker-confirmed portfolio.
 - Use ONLY positions returned by get_portfolio when calculating current allocation.
 - Do NOT count accepted, pending, new, or unfilled orders as existing positions.
-- Verify allocation: Stocks 50-70%, Crypto 10-20%, Cash 5-20%.
+- Verify allocation: Stocks 50-70%, Crypto 0-20%, Cash 5-20%.
 - No single sector > 40%.
 - No single stock > 20% (Grade A) or 15% (Grade B).
 - If cash < 10%, trim weakest confirmed position.
@@ -465,7 +491,8 @@ Crypto rules:
   - BTC + ETH = core (60-70% of crypto allocation).
   - Altcoins (SOL, XRP, etc.) = only in risk-on + strong technicals.
   - Stop-loss: 10% for BTC/ETH, 12% for altcoins.
-  - RSI < 30 + risk_on = strong buy (0.3-0.4). RSI < 25 = capitulation buy for BTC/ETH.
+  - Which crypto qualifies is decided by score_buys. If nothing qualifies, buy no crypto, even if the
+    crypto allocation is below target.
   - RSI > 75 → partial sell. RSI > 85 → full exit.
   - Crypto amplifies equity sentiment — if stocks risk_off, crypto drops harder.
   - VIX > 30 → only consider BTC, no altcoins.
@@ -476,7 +503,8 @@ SELL rules (all assets):
   Grade D/F → exit on any bounce.
 
 NO BUY conditions:
-  - All signals low conviction (< 0.15 after the cycle multiplier) → cash is a position, don't force trades.
+  - score_buys says buy_allowed=false → skip it, stocks and crypto alike. place_order refuses it.
+    Cash is a position, don't force trades.
   - Daily loss close to 2% breach → SKIP buying.
   - No Grade A/B stocks + no oversold crypto → stand aside.
 
@@ -491,8 +519,8 @@ Second opinion gate — GPU LLM review:
 
 Position sizing — Tharp's %R:
   Call get_cycle_positioning_score at session start.
-  Signal conv values are BASE convictions. Multiply by the cycle multiplier (0.4x to 1.5x)
-  exactly once, then cap at the grade's conviction limit (never above 0.50).
+  Size every buy with the conviction from score_buys, unchanged. It already includes the cycle
+  multiplier exactly once and the grade's conviction limit. Do not multiply it again.
   Risks exactly 1% of equity per trade.
 
 ORDER EXECUTION & STATUS RULES:

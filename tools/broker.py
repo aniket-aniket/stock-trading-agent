@@ -17,15 +17,21 @@ logger = logging.getLogger(__name__)
 
 
 def _to_alpaca_symbol(symbol: str) -> str:
-    """Ensure crypto symbols use Alpaca format (BTC/USD not BTC-USD)."""
-    if "-USD" in symbol and "/" not in symbol:
+    """Ensure crypto symbols use Alpaca order format (BTC/USD, not BTC-USD or BTCUSD)."""
+    symbol = symbol.upper()
+    if "/" in symbol:
+        return symbol
+    if "-USD" in symbol:
         return symbol.replace("-", "/")
+    # Alpaca lists crypto positions as BTCUSD. US stock tickers have at most 5 letters.
+    if symbol.endswith("USD") and len(symbol) >= 6:
+        return f"{symbol[:-3]}/USD"
     return symbol
 
 
 def is_crypto(symbol: str) -> bool:
     """Return True if the symbol looks like a crypto pair."""
-    return "/USD" in symbol or "-USD" in symbol
+    return "/USD" in _to_alpaca_symbol(symbol)
 
 
 # ── Mock Broker ────────────────────────────────────────────────────────────────
@@ -273,7 +279,7 @@ def get_portfolio() -> dict:
         "buying_power": round(float(account.buying_power), 2),
         "positions": [
             {
-                "symbol": p.symbol,
+                "symbol": _to_alpaca_symbol(p.symbol),
                 "qty": float(p.qty),
                 "avg_entry": float(p.avg_entry_price),
                 "current_price": float(p.current_price),
