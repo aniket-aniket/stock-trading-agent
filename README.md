@@ -355,11 +355,6 @@ The most recent commit touched these files (paper-trading hardening + cost reduc
 - **`tools/local_llm.py`** — optional local-LLM "second opinion" gate before buys (degrades gracefully when offline).
 - **`tools/notifier.py`** — multi-channel dispatch (Telegram/Email/Pushover), all optional.
 
----
-
-## Credits
-
-This repository continues [Gyan Prakash](https://github.com/DoNotBeYesMan)'s original and keeps its commit history. Aniket's commits move the agent from Claude to Gemini and add rules telling it to report an order as executed only once the broker confirms the fill.
 
 ---
 
