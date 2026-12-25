@@ -215,6 +215,9 @@ All configuration lives in `.env` at the project root (loaded by `config/setting
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.6-flash
 
+# ── Local second opinion (optional — needs Ollama running) ─────────────
+OLLAMA_MODEL=gemma4:12b    # download once with: ollama pull gemma4:12b
+
 # ── Alpaca paper trading (optional — omit to use the MockBroker) ────────
 ALPACA_API_KEY=
 ALPACA_SECRET_KEY=
@@ -240,6 +243,7 @@ PUSHOVER_API_TOKEN=
 - **No `GEMINI_API_KEY`** → research still runs; the trade session prints `No GEMINI_API_KEY — skipping`.
 - **No notification creds** → those channels are silently disabled; the rest works.
 - **Model** is set with `GEMINI_MODEL` and defaults to `gemini-3.6-flash`.
+- **Local model** is set with `OLLAMA_MODEL` and defaults to `gemma4:12b` (7.7 GB, for a 16 GB machine). If Ollama or the model is missing, research skips this check and second opinions approve by default.
 
 > ⚠️ Even though there's an `ALPACA_BASE_URL`, keep it on the **paper** endpoint. This project is designed and tested for simulated trading only.
 

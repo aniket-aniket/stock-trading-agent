@@ -2,7 +2,7 @@
 Test isolation. pytest loads this before any test or project module.
 
 Tests must never reach the real broker account, notification channels, Gemini,
-or the files the live system uses. Three layers:
+the local Ollama model, or the files the live system uses. Three layers:
   1. Credentials are blanked and .env is never loaded -> MockBroker, no channels.
   2. State, cache, log and PID files are redirected to a temporary folder.
   3. Anything that still tries to touch the real thing is blocked, and the test
@@ -50,6 +50,7 @@ violations: list[str] = []
 _PROTECTED = tuple(os.path.join(ROOT, p) for p in ("data", "logs", "scheduler.pid", ".env"))
 _BLOCKED_HOSTS = ("alpaca.markets", "telegram.org", "pushover.net", "smtp.gmail.com",
                   "generativelanguage.googleapis.com")
+_OLLAMA_PORT = 11434  # a real local model would make tests slow and unpredictable
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 
@@ -84,7 +85,8 @@ _real_getaddrinfo = socket.getaddrinfo
 
 def _guarded_getaddrinfo(host, *args, **kwargs):
     name = host.decode() if isinstance(host, bytes) else str(host or "")
-    if any(name == h or name.endswith("." + h) for h in _BLOCKED_HOSTS):
+    port = args[0] if args else kwargs.get("port")
+    if port == _OLLAMA_PORT or any(name == h or name.endswith("." + h) for h in _BLOCKED_HOSTS):
         violations.append(f"connection to {name}")
         raise ConnectionError(f"Blocked by test isolation: {violations[-1]}")
     return _real_getaddrinfo(host, *args, **kwargs)

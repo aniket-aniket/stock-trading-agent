@@ -37,7 +37,7 @@ from tools.web_intelligence import scan_emerging_stocks, get_social_buzz, scan_b
 from tools.macro_data import get_macro_snapshot, get_fear_greed_index
 from tools.fundamental_health import get_fundamental_health
 from tools.risk_manager import get_cycle_positioning_score
-from tools.local_llm import analyze_stock as llm_analyze, analyze_sentiment as llm_sentiment, is_available as llm_available
+from tools.local_llm import analyze_stock as llm_analyze, analyze_sentiment as llm_sentiment, is_available as llm_available, MODEL as LLM_MODEL
 from tools.insider_tracker import get_insider_activity
 from tools.options_flow import get_options_flow
 from tools.sector_rotation import get_sector_rotation, is_sector_favorable
@@ -397,40 +397,52 @@ def scan_crypto(symbols: list[str], macro: dict) -> list[dict]:
 # ── Earnings scanner ──────────────────────────────────────────────────────
 
 def scan_earnings_signals(symbols: list[str]) -> list[dict]:
-    """Find pre-earnings buy opportunities."""
+    """
+    Find pre-earnings buy opportunities: earnings in 1-7 days, estimates beaten in at
+    least 3 of the last 4 quarters, a positive average surprise, and RSI below 70.
+    """
+    from tools.earnings_calendar import get_earnings_calendar
+
     signals = []
-    try:
-        from tools.earnings_calendar import get_earnings_calendar
-        for symbol in symbols[:50]:  # limit to avoid API hammering
-            if "/USD" in symbol:
+    for symbol in symbols[:50]:  # limit to avoid API hammering
+        if "/USD" in symbol:
+            continue
+        try:
+            cal = get_earnings_calendar(symbol)
+            days = cal.get("days_until_earnings")
+            beat_rate = cal.get("beat_rate_pct")
+            avg_surprise = cal.get("avg_surprise_pct")
+            if days is None or beat_rate is None or avg_surprise is None:
                 continue
-            try:
-                cal = get_earnings_calendar(symbol)
-                if not cal or not cal.get("days_until_earnings"):
-                    continue
-
-                days = cal["days_until_earnings"]
-                beat_rate = cal.get("beat_rate", 0)
-                avg_surprise = cal.get("avg_surprise_pct", 0)
-
-                if 0 < days <= 7 and beat_rate >= 75 and avg_surprise > 0:
-                    signals.append({
-                        "symbol": symbol,
-                        "signals": [SIGNAL_EARNINGS_PLAY],
-                        "action": "buy",
-                        "conviction": 0.25,
-                        "reasons": [
-                            f"Earnings in {days} days, {beat_rate:.0f}% beat rate, "
-                            f"avg surprise +{avg_surprise:.1f}%"
-                        ],
-                        "earnings_date": cal.get("earnings_date"),
-                        "days_until_earnings": days,
-                        "beat_rate": beat_rate,
-                    })
-            except Exception:
+            if not (0 < days <= 7 and beat_rate >= 75 and avg_surprise > 0):
                 continue
-    except Exception as e:
-        logger.warning(f"Earnings scan failed: {e}")
+
+            tech = get_technical_indicators(symbol)
+            rsi = tech.get("rsi_14")
+            if rsi is None or rsi >= 70:  # never chase an overbought stock into earnings
+                continue
+
+            signals.append({
+                "symbol": symbol,
+                "price": tech.get("current_price"),
+                "rsi": round(rsi, 1),
+                "sma20": tech.get("sma_20"),
+                "sma50": tech.get("sma_50"),
+                "macd": tech.get("macd"),
+                "macd_signal": tech.get("macd_signal"),
+                "signals": [SIGNAL_EARNINGS_PLAY],
+                "action": "buy",
+                "conviction": 0.25,
+                "reasons": [
+                    f"Earnings in {days} days, {beat_rate:.0f}% beat rate, "
+                    f"avg surprise +{avg_surprise:.1f}%"
+                ],
+                "earnings_date": cal.get("next_earnings_date"),
+                "days_until_earnings": days,
+                "beat_rate": beat_rate,
+            })
+        except Exception as e:
+            logger.warning(f"Earnings scan failed for {symbol}: {e}")
 
     return signals
 
@@ -635,6 +647,7 @@ def run_analysis_cycle() -> dict:
             sig["health_score"] = health.get("score", 50)
             sig["health_label"] = health.get("label", "UNKNOWN")
             sig["health_rules"] = rules
+            sig["health_pillars"] = health.get("pillars", {})
             sig["health_strategic_boost"] = health.get("grade_upgraded", False)
             sig["health_base_grade"] = health.get("base_grade", grade)
 
@@ -679,98 +692,7 @@ def run_analysis_cycle() -> dict:
 
     logger.info(f"Fundamental health: checked {health_checked} buy signals")
 
-    # 8. LOCAL LLM DEEP ANALYSIS (GPU) — only on top buy signals, only on full scans
-    #    Runs qwen3-coder:30b on RTX 5090 for nuanced analysis Python rules can't do:
-    #    value trap detection, moat assessment, news sentiment, second opinions.
-    llm_analyzed = 0
-    if is_full_scan and llm_available():
-        # Only analyze actionable buy signals (top 15 by conviction)
-        buy_signals = sorted(
-            [s for s in merged.values() if s["action"] in ("buy", "strong_buy")],
-            key=lambda x: x.get("conviction", 0),
-            reverse=True,
-        )[:15]
-
-        for sig in buy_signals:
-            sym = sig["symbol"]
-            if "/USD" in sym:  # skip crypto for LLM analysis
-                continue
-            try:
-                technicals = {
-                    "price": sig.get("price", 0),
-                    "rsi": sig.get("rsi", 0),
-                    "macd": sig.get("macd"),
-                    "macd_signal": sig.get("macd_signal"),
-                    "sma20": sig.get("sma20"),
-                    "sma50": sig.get("sma50"),
-                }
-                # Get news headlines for the stock
-                try:
-                    from tools.market_data import get_news_headlines
-                    news_items = get_news_headlines(sym)
-                    news_headlines = [n.get("title", "") for n in news_items[:5] if isinstance(n, dict)]
-                except Exception:
-                    news_headlines = []
-
-                health = {"pillars": sig.get("health_rules", {})}
-                llm_result = llm_analyze(
-                    symbol=sym,
-                    fundamentals=health,
-                    technicals=technicals,
-                    news=news_headlines,
-                    health_grade=sig.get("health_grade", "B"),
-                    health_score=sig.get("health_score", 50),
-                )
-
-                if llm_result:
-                    sig["llm_verdict"] = llm_result.get("verdict", "HOLD")
-                    sig["llm_confidence"] = llm_result.get("confidence", 0.5)
-                    sig["llm_reasoning"] = llm_result.get("reasoning", "")
-                    sig["llm_value_trap"] = llm_result.get("is_value_trap", False)
-                    sig["llm_moat_intact"] = llm_result.get("moat_intact", True)
-                    sig["llm_news_sentiment"] = llm_result.get("news_sentiment", "neutral")
-                    sig["llm_catalysts"] = llm_result.get("catalysts", [])
-                    sig["llm_risks"] = llm_result.get("risks", [])
-
-                    # VALUE TRAP DETECTION: if LLM says it's a trap, downgrade
-                    if llm_result.get("is_value_trap") and not llm_result.get("moat_intact"):
-                        old_action = sig["action"]
-                        sig["action"] = "watch"
-                        sig["conviction"] = 0.05
-                        sig["reasons"].append(
-                            f"GPU LLM: VALUE TRAP detected — {llm_result.get('reasoning', '')}. "
-                            f"Downgraded from {old_action} to watch."
-                        )
-                        logger.info(f"{sym}: LLM flagged as VALUE TRAP")
-
-                    # LLM DISAGREES: if verdict is SELL/AVOID/STRONG_SELL, reduce conviction
-                    elif llm_result.get("verdict") in ("SELL", "AVOID", "STRONG_SELL"):
-                        sig["conviction"] = max(sig["conviction"] * 0.5, 0.05)
-                        sig["reasons"].append(
-                            f"GPU LLM caution ({llm_result['verdict']}): "
-                            f"{llm_result.get('reasoning', '')} — conviction halved"
-                        )
-                        logger.info(f"{sym}: LLM disagrees — {llm_result['verdict']}")
-
-                    # LLM AGREES: add insight to reasons
-                    else:
-                        sentiment = llm_result.get("news_sentiment", "neutral")
-                        catalysts = ", ".join(llm_result.get("catalysts", [])[:2])
-                        sig["reasons"].append(
-                            f"GPU LLM: {llm_result['verdict']} (conf={llm_result.get('confidence', 0):.2f})"
-                            f"{f' | catalysts: {catalysts}' if catalysts else ''}"
-                            f" | news: {sentiment} | moat: {'intact' if llm_result.get('moat_intact') else 'ERODING'}"
-                        )
-
-                    llm_analyzed += 1
-            except Exception as e:
-                logger.debug(f"LLM analysis skipped for {sym}: {e}")
-
-        logger.info(f"GPU LLM analysis: {llm_analyzed} stocks analyzed")
-    elif is_full_scan:
-        logger.info("GPU LLM: Ollama not available — skipping deep analysis")
-
-    # 9. EDGE SIGNALS — insider transactions, options flow, sector rotation, earnings revisions
+    # 8. EDGE SIGNALS — insider transactions, options flow, sector rotation, earnings revisions
     #    These layers add signal convergence that most retail bots don't have.
     #    Only run on full scans (not every 1-min incremental update).
     edge_enriched = 0
@@ -778,7 +700,7 @@ def run_analysis_cycle() -> dict:
     if not is_full_scan:
         logger.debug("Edge enrichment skipped (incremental scan)")
     if is_full_scan:
-        # 9a. Sector rotation — run once, use for all signals
+        # 8a. Sector rotation — run once, use for all signals
         try:
             sector_data = get_sector_rotation()
             logger.info(
@@ -789,7 +711,7 @@ def run_analysis_cycle() -> dict:
         except Exception as e:
             logger.debug(f"Sector rotation scan failed: {e}")
 
-        # 9b. Enrich each buy signal with edge data
+        # 8b. Enrich each buy signal with edge data
         buy_sigs = [s for s in merged.values() if s["action"] in ("buy", "strong_buy")]
         logger.info(f"Edge enrichment: {len(buy_sigs)} buy/strong_buy signals to enrich")
         for sig in buy_sigs:
@@ -884,7 +806,7 @@ def run_analysis_cycle() -> dict:
 
         logger.info(f"Edge signals: enriched {edge_enriched} buy signals (insider/options/sector/revisions)")
 
-    # 9c. Historical pattern analysis (5yr lookback) — only on full scans
+    # 8c. Historical pattern analysis (5yr lookback) — only on full scans
     #     Adds long-term context: drawdown history, seasonal bias, mean reversion.
     hist_analyzed = 0
     if is_full_scan:
@@ -909,6 +831,100 @@ def run_analysis_cycle() -> dict:
 
         logger.info(f"Historical patterns: analyzed {hist_analyzed} stocks (5yr lookback)")
 
+    # 9. LOCAL LLM DEEP ANALYSIS (GPU) — only on top buy signals, only on full scans
+    #    Runs after every other score change, so it reviews the final top 15 and
+    #    nothing can raise a score it has cut.
+    #    Runs a local Ollama model for nuanced analysis Python rules can't do:
+    #    value trap detection, moat assessment, news sentiment, second opinions.
+    llm_analyzed = 0
+    if is_full_scan and llm_available():
+        # Only analyze actionable buy signals (top 15 by conviction)
+        buy_signals = sorted(
+            [s for s in merged.values() if s["action"] in ("buy", "strong_buy")],
+            key=lambda x: x.get("conviction", 0),
+            reverse=True,
+        )[:15]
+
+        for sig in buy_signals:
+            sym = sig["symbol"]
+            if "/USD" in sym:  # skip crypto for LLM analysis
+                continue
+            try:
+                technicals = {
+                    "price": sig.get("price", 0),
+                    "rsi": sig.get("rsi", 0),
+                    "macd": sig.get("macd"),
+                    "macd_signal": sig.get("macd_signal"),
+                    "sma20": sig.get("sma20"),
+                    "sma50": sig.get("sma50"),
+                }
+                # Get news headlines for the stock
+                try:
+                    from tools.market_data import get_news_headlines
+                    news_items = get_news_headlines(sym)
+                    # A failed fetch returns an item with no title: that means "no news", not a blank headline
+                    news_headlines = [n["title"] for n in news_items if n.get("title")][:5]
+                except Exception:
+                    news_headlines = []
+
+                health = {"pillars": sig.get("health_pillars", {})}
+                llm_result = llm_analyze(
+                    symbol=sym,
+                    fundamentals=health,
+                    technicals=technicals,
+                    news=news_headlines,
+                    health_grade=sig.get("health_grade", "B"),
+                    health_score=sig.get("health_score", 50),
+                )
+
+                if llm_result:
+                    sig["llm_verdict"] = llm_result.get("verdict", "HOLD")
+                    sig["llm_confidence"] = llm_result.get("confidence", 0.5)
+                    sig["llm_reasoning"] = llm_result.get("reasoning", "")
+                    sig["llm_value_trap"] = llm_result.get("is_value_trap", False)
+                    sig["llm_moat_intact"] = llm_result.get("moat_intact", True)
+                    sig["llm_news_sentiment"] = llm_result.get("news_sentiment", "neutral")
+                    sig["llm_catalysts"] = llm_result.get("catalysts", [])
+                    sig["llm_risks"] = llm_result.get("risks", [])
+
+                    # VALUE TRAP DETECTION: if LLM says it's a trap, downgrade
+                    if llm_result.get("is_value_trap") and not llm_result.get("moat_intact"):
+                        old_action = sig["action"]
+                        sig["action"] = "watch"
+                        sig["conviction"] = 0.05
+                        sig["reasons"].append(
+                            f"GPU LLM: VALUE TRAP detected — {llm_result.get('reasoning', '')}. "
+                            f"Downgraded from {old_action} to watch."
+                        )
+                        logger.info(f"{sym}: LLM flagged as VALUE TRAP")
+
+                    # LLM DISAGREES: if verdict is SELL/AVOID/STRONG_SELL, reduce conviction
+                    elif llm_result.get("verdict") in ("SELL", "AVOID", "STRONG_SELL"):
+                        sig["conviction"] = max(sig["conviction"] * 0.5, 0.05)
+                        sig["reasons"].append(
+                            f"GPU LLM caution ({llm_result['verdict']}): "
+                            f"{llm_result.get('reasoning', '')} — conviction halved"
+                        )
+                        logger.info(f"{sym}: LLM disagrees — {llm_result['verdict']}")
+
+                    # LLM AGREES: add insight to reasons
+                    else:
+                        sentiment = llm_result.get("news_sentiment", "neutral")
+                        catalysts = ", ".join(llm_result.get("catalysts", [])[:2])
+                        sig["reasons"].append(
+                            f"GPU LLM: {llm_result['verdict']} (conf={llm_result.get('confidence', 0):.2f})"
+                            f"{f' | catalysts: {catalysts}' if catalysts else ''}"
+                            f" | news: {sentiment} | moat: {'intact' if llm_result.get('moat_intact') else 'ERODING'}"
+                        )
+
+                    llm_analyzed += 1
+            except Exception as e:
+                logger.debug(f"LLM analysis skipped for {sym}: {e}")
+
+        logger.info(f"GPU LLM analysis: {llm_analyzed} stocks analyzed")
+    elif is_full_scan:
+        logger.info("GPU LLM: Ollama not available — skipping deep analysis")
+
     # 10. Sort by conviction descending
     all_signals = sorted(merged.values(), key=lambda x: x.get("conviction", 0), reverse=True)
 
@@ -931,7 +947,7 @@ def run_analysis_cycle() -> dict:
         "gpu_llm": {
             "available": llm_available(),
             "analyzed": llm_analyzed,
-            "model": "qwen3-coder:30b",
+            "model": LLM_MODEL,
         },
         "edge_signals": {
             "enriched": edge_enriched,
@@ -1019,7 +1035,7 @@ def run_continuous(market_interval: int = 60, off_hours_interval: int = 600):
     print("  Analysis Agent — Continuous Market Scanner")
     print(f"  Market hours: scan every {market_interval // 60} min")
     print(f"  Off-hours:    scan every {off_hours_interval // 60} min")
-    print(f"  GPU LLM:      {'qwen3-coder:30b on RTX 5090' if gpu_ready else 'NOT AVAILABLE'}")
+    print(f"  GPU LLM:      {LLM_MODEL if gpu_ready else 'NOT AVAILABLE'}")
     print(f"  Output:       data/signals.json")
     print(f"  Started:      {datetime.now(ET).strftime('%Y-%m-%d %H:%M %Z')}")
     print("=" * 60 + "\n")

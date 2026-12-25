@@ -375,7 +375,7 @@ def _compute_earnings_surprise_trend(ticker) -> dict:
                     elif actual < estimate:
                         misses += 1
                     if surprise_pct is not None:
-                        surprises.append(surprise_pct * 100)
+                        surprises.append(surprise_pct)  # Surprise(%) is already a percentage
                     elif estimate != 0:
                         surprises.append((actual - estimate) / abs(estimate) * 100)
 

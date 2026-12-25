@@ -33,6 +33,9 @@ ANTHROPIC_API_KEY = GEMINI_API_KEY
 # Gemini model used by the trading agent.
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
 
+# Local Ollama model for research checks and second opinions (optional).
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma4:12b")
+
 # ---------------------------------------------------------------------------
 # Alpaca paper trading
 # ---------------------------------------------------------------------------

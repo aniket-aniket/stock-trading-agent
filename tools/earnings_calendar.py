@@ -55,18 +55,20 @@ def get_earnings_calendar(symbol: str) -> dict:
                 for _, row in eh.iterrows():
                     actual = row.get("epsActual")
                     estimate = row.get("epsEstimate") or row.get("epsDifference") and None
-                    surprise_pct = row.get("surprisePercent")
+                    # surprisePercent is a fraction (0.04 = 4%), despite its name
+                    fraction = row.get("surprisePercent")
+                    surprise_pct = None if _is_nan(fraction) else round(float(fraction) * 100, 2)
                     quarter_date = str(row.name) if hasattr(row, "name") else None
 
                     entry = {
                         "quarter": quarter_date,
                         "eps_actual": float(actual) if actual is not None else None,
                         "eps_estimate": float(estimate) if estimate is not None else None,
-                        "surprise_pct": float(surprise_pct) if surprise_pct is not None else None,
+                        "surprise_pct": surprise_pct,
                     }
                     earnings_hist.append(entry)
                     if surprise_pct is not None:
-                        surprises.append(float(surprise_pct))
+                        surprises.append(surprise_pct)
 
                 if surprises:
                     avg_surprise_pct = round(sum(surprises) / len(surprises), 2)
@@ -109,7 +111,7 @@ def get_earnings_calendar(symbol: str) -> dict:
                                     "quarter": str(idx.date()),
                                     "eps_actual": actual,
                                     "eps_estimate": estimate,
-                                    "surprise_pct": round(surprise * 100, 2) if surprise is not None else None,
+                                    "surprise_pct": round(surprise, 2) if surprise is not None else None,  # already a percentage
                                 })
 
                         surprises = [e["surprise_pct"] for e in earnings_hist if e["surprise_pct"] is not None]
@@ -124,7 +126,7 @@ def get_earnings_calendar(symbol: str) -> dict:
         if earnings_date and "(past)" not in str(earnings_date):
             try:
                 ed_parsed = datetime.strptime(earnings_date[:10], "%Y-%m-%d")
-                days_until = (ed_parsed - datetime.now()).days
+                days_until = (ed_parsed.date() - datetime.now().date()).days  # tomorrow is 1
             except Exception:
                 pass
 
@@ -137,6 +139,7 @@ def get_earnings_calendar(symbol: str) -> dict:
             "earnings_history": earnings_hist[-4:],  # last 4 quarters
             "avg_surprise_pct": avg_surprise_pct,
             "beat_rate": _calc_beat_rate(earnings_hist),
+            "beat_rate_pct": _beat_rate_pct(earnings_hist),
         }
     except Exception as e:
         logger.error(f"get_earnings_calendar({symbol}) failed: {e}")
@@ -152,18 +155,22 @@ def _is_nan(val) -> bool:
         return val is None
 
 
+def _count_beats(history: list) -> tuple[int, int]:
+    """(quarters that beat the EPS estimate, quarters with both numbers)."""
+    known = [q for q in history if q.get("eps_actual") is not None and q.get("eps_estimate") is not None]
+    return sum(q["eps_actual"] > q["eps_estimate"] for q in known), len(known)
+
+
+def _beat_rate_pct(history: list) -> float | None:
+    """How often the company beat EPS estimates, 0-100. Use this one in code."""
+    beats, total = _count_beats(history)
+    return beats / total * 100 if total else None
+
+
 def _calc_beat_rate(history: list) -> str | None:
-    """Calculate how often the company beat EPS estimates."""
-    beats = 0
-    total = 0
-    for q in history:
-        if q.get("eps_actual") is not None and q.get("eps_estimate") is not None:
-            total += 1
-            if q["eps_actual"] > q["eps_estimate"]:
-                beats += 1
-    if total == 0:
-        return None
-    return f"{beats}/{total} ({round(beats / total * 100)}%)"
+    """The same as readable text, such as "3/4 (75%)"."""
+    beats, total = _count_beats(history)
+    return f"{beats}/{total} ({round(beats / total * 100)}%)" if total else None
 
 
 def scan_upcoming_earnings(days_ahead: int = 14, universe: list | None = None) -> list[dict]:

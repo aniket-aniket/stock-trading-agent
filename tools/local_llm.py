@@ -1,5 +1,5 @@
 """
-Local LLM Analyst — runs on the GPU (RTX 5090, 24GB VRAM) via Ollama.
+Local LLM Analyst — runs on this machine via Ollama.
 
 Provides intelligent analysis that Python rules can't do:
   - Nuanced fundamental + technical + news synthesis
@@ -8,10 +8,9 @@ Provides intelligent analysis that Python rules can't do:
   - Second-opinion gate before trades execute
 
 Runs 24/7 for FREE — no API costs, no rate limits, no token charges.
-Model: gemma3:27b (17GB, fits in 24GB VRAM with room to spare)
-Previously used qwen3-coder:30b but it rejected every trade with generic
-"overvalued" reasoning — it's a code model, not a financial analyst.
-gemma3:27b has better general reasoning for financial analysis.
+The model is OLLAMA_MODEL in .env. The default, gemma4:12b, fits in 16GB of memory.
+Avoid code models: qwen3-coder:30b rejected every trade with generic
+"overvalued" reasoning.
 """
 
 import json
@@ -20,18 +19,46 @@ import time
 
 import requests
 
+from config.settings import OLLAMA_MODEL
+
 logger = logging.getLogger("local_llm")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "phi4:latest"
-TIMEOUT = 120  # seconds — 27B model needs time for longer responses
+MODEL = OLLAMA_MODEL
+TIMEOUT = 120  # seconds — includes loading the model on the first call
+CONTEXT_TOKENS = 8192  # prompt + answer. The model's own default (131072) fills a 16GB Mac's memory
+
+
+def _choice(*values: str) -> dict:
+    return {"type": "string", "enum": list(values)}
+
+
+def _json_schema(**properties) -> dict:
+    return {"type": "object", "properties": properties, "required": list(properties)}
+
+
+# Ollama forces replies into these shapes, so they always parse.
+_FRACTION = {"type": "number", "minimum": 0, "maximum": 1}
+_TEXT_LIST = {"type": "array", "items": {"type": "string"}, "maxItems": 3}
+_ANALYSIS_SCHEMA = _json_schema(
+    reasoning={"type": "string"},
+    verdict=_choice("STRONG_BUY", "BUY", "HOLD", "SELL", "STRONG_SELL", "AVOID"),
+    confidence=_FRACTION, catalysts=_TEXT_LIST, risks=_TEXT_LIST,
+    is_value_trap={"type": "boolean"}, moat_intact={"type": "boolean"},
+    news_sentiment=_choice("bullish", "bearish", "neutral", "no_news"),
+)
+_OPINION_SCHEMA = _json_schema(
+    reasoning={"type": "string"}, red_flags=_TEXT_LIST,
+    approve={"type": "boolean"}, modified_conviction=_FRACTION,
+    suggestion=_choice("proceed", "reduce_size", "wait", "skip"),
+)
 
 # Cache to avoid re-analyzing the same stock within a cycle
 _cache: dict[str, tuple[float, dict]] = {}
 _CACHE_TTL = 300  # 5 minutes
 
 
-def _query_llm(prompt: str, max_tokens: int = 1024) -> str | None:
+def _query_llm(prompt: str, max_tokens: int = 1024, schema: dict | None = None) -> str | None:
     """Send a prompt to the local Ollama model and return the response text."""
     try:
         resp = requests.post(
@@ -40,8 +67,11 @@ def _query_llm(prompt: str, max_tokens: int = 1024) -> str | None:
                 "model": MODEL,
                 "prompt": prompt,
                 "stream": False,
+                "think": False,  # otherwise hidden reasoning can use up max_tokens
+                **({"format": schema} if schema else {}),
                 "options": {
                     "num_predict": max_tokens,
+                    "num_ctx": CONTEXT_TOKENS,
                     "temperature": 0.3,  # low temp for analytical precision
                 },
             },
@@ -107,8 +137,7 @@ def analyze_stock(symbol: str, fundamentals: dict, technicals: dict,
                 details_str = "; ".join(data["details"][:3])
                 pillar_details += f"  {pillar}: {data.get('score', '?')}/25 — {details_str}\n"
 
-    prompt = f"""/no_think
-You are a senior equity research analyst. Analyze this stock and give a trading verdict.
+    prompt = f"""You are a senior equity research analyst. Analyze this stock and give a trading verdict.
 Be concise, specific, and actionable. No fluff.
 
 STOCK: {symbol}
@@ -134,7 +163,7 @@ Respond in this EXACT JSON format (no markdown, no extra text):
   "news_sentiment": "bullish" or "bearish" or "neutral" or "no_news"
 }}"""
 
-    response = _query_llm(prompt, max_tokens=512)
+    response = _query_llm(prompt, max_tokens=512, schema=_ANALYSIS_SCHEMA)
     if not response:
         return None
 
@@ -171,8 +200,7 @@ def analyze_sentiment(headlines: list[str]) -> dict | None:
 
     headlines_text = "\n".join(f"  {i+1}. {h}" for i, h in enumerate(headlines[:15]))
 
-    prompt = f"""/no_think
-You are a market sentiment analyst. Analyze these headlines and extract trading signals.
+    prompt = f"""You are a market sentiment analyst. Analyze these headlines and extract trading signals.
 Be specific about which stocks or sectors are affected.
 
 Headlines:
@@ -216,8 +244,7 @@ def second_opinion(symbol: str, proposed_action: str, conviction: float,
     Returns whether it agrees, disagrees, or wants to modify the trade.
     This catches blind spots in the rule-based system.
     """
-    prompt = f"""/no_think
-You are a risk-aware trading supervisor. The automated system proposes this trade:
+    prompt = f"""You are a risk-aware trading supervisor. The automated system proposes this trade:
 
 Symbol: {symbol}
 Proposed Action: {proposed_action}
@@ -241,7 +268,7 @@ Respond in this EXACT JSON format:
   "suggestion": "proceed" or "reduce_size" or "wait" or "skip"
 }}"""
 
-    response = _query_llm(prompt, max_tokens=256)
+    response = _query_llm(prompt, max_tokens=512, schema=_OPINION_SCHEMA)
     if not response:
         return None
 
@@ -291,12 +318,13 @@ def batch_analyze(stocks_data: list[dict]) -> list[dict]:
 
 
 def is_available() -> bool:
-    """Check if Ollama is running and the model is loaded."""
+    """Check if Ollama is running and MODEL itself is installed (not just another size of it)."""
     try:
         resp = requests.get("http://localhost:11434/api/tags", timeout=5)
         if resp.status_code == 200:
             models = resp.json().get("models", [])
-            return any(MODEL.split(":")[0] in m.get("name", "") for m in models)
+            wanted = MODEL if ":" in MODEL else f"{MODEL}:latest"
+            return any(m.get("name") == wanted for m in models)
         return False
     except Exception:
         return False

@@ -1,5 +1,5 @@
 google-genai
-yfinance
+yfinance>=1.8.0  # older versions can no longer fetch news
 pandas
 lxml
 requests
