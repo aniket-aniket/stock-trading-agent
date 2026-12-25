@@ -11,7 +11,7 @@ Cost savings: 1 API session instead of 3.
 from datetime import datetime
 
 from tools.market_data import get_stock_price, get_technical_indicators, get_news_headlines
-from tools.broker import get_portfolio, place_order, get_order_status, cancel_all_orders
+from tools.broker import get_portfolio, place_order, get_order_status, cancel_open_buys
 from tools.risk_manager import (
     check_position_size, check_daily_loss, compute_position_size,
     compute_trailing_stop, get_cycle_positioning_score,
@@ -65,7 +65,7 @@ TOOLS = [
     {
         "name": "get_portfolio",
         "description": (
-            "Get current portfolio: cash, equity, and all positions. "
+            "Get current portfolio: cash, equity, all positions, and open_orders (waiting to fill). "
             "NOTE: Portfolio is already injected into your prompt — only call this "
             "if you need a FRESH refresh after placing trades."
         ),
@@ -145,8 +145,11 @@ TOOLS = [
         },
     },
     {
-        "name": "cancel_all_orders",
-        "description": "Cancel all open orders. Use during risk-management halts.",
+        "name": "cancel_open_buys",
+        "description": (
+            "Cancel all waiting BUY orders. Only for a risk-management halt (daily loss limit breached). "
+            "Waiting sells are never cancelled."
+        ),
         "input_schema": {"type": "object", "properties": {}},
     },
     {
@@ -346,7 +349,7 @@ TOOL_MAP = {
     "check_daily_loss": lambda i: check_daily_loss(**i),
     "place_order": lambda i: place_order(**i),
     "get_order_status": lambda i: get_order_status(**i),
-    "cancel_all_orders": lambda _: cancel_all_orders(),
+    "cancel_open_buys": lambda _: cancel_open_buys(),
     "get_macro_snapshot": lambda _: get_macro_snapshot(),
     "get_fear_greed_index": lambda _: get_fear_greed_index(),
     "get_futures_snapshot": lambda _: get_futures_snapshot(),
@@ -387,11 +390,14 @@ WORKFLOW — efficient, multi-trade:
 STEP 1: Read the pre-computed signals (stocks + crypto) injected into your prompt.
   Read your portfolio state (also injected). You already know your positions and cash.
 
+  Read WAITING ORDERS (also injected). They were placed earlier and will fill when the market opens.
+
 STEP 2: Call get_cycle_positioning_score to calibrate aggression for the day.
 
 STEP 3: Check trailing stops on ALL existing positions (stocks AND crypto).
   - Call compute_trailing_stop for each position shown in your portfolio state.
   - If triggered=true → SELL immediately (priority over new buys).
+  - If a sell for that symbol is already in WAITING ORDERS, it is handled. Do not sell again.
 
 STEP 4: Pick your BEST opportunities — may be multiple stocks and/or crypto.
   - Rank all signals (strong_buys first, then buys) across stocks AND crypto.
@@ -399,6 +405,7 @@ STEP 4: Pick your BEST opportunities — may be multiple stocks and/or crypto.
   - For stocks: prefer Grade A/B, multi-signal convergence.
   - For crypto: prefer RSI < 45, bullish MACD, risk-on macro.
   - You may buy multiple stocks AND multiple crypto in one session.
+  - Skip any symbol that already has a buy in WAITING ORDERS. Treat the cash for waiting buys as spent.
 
 STEP 5: For each pick, execute the trade:
 
@@ -504,6 +511,8 @@ ORDER EXECUTION & STATUS RULES:
 - Use get_portfolio after trading as the source of truth for confirmed positions.
 - If an order fails or returns an error, clearly report it as FAILED.
 - Never fabricate a fill price, executed quantity, or portfolio position.
+- An order already waiting for the same symbol and side is refused. That is correct: leave the
+  waiting order in place and move on. Never cancel an order just to place it again.
 
 EFFICIENCY RULES (minimize API cost):
   - Your portfolio is ALREADY in the prompt — do NOT call get_portfolio at start.

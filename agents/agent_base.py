@@ -76,6 +76,19 @@ def execute_tool(name: str, tool_input: dict, tool_map: dict) -> str:
         return json.dumps({"error": str(e)})
 
 
+def format_open_orders(open_orders: list[dict] | None) -> str:
+    """Describe orders that are waiting to fill, for injection into the user prompt."""
+    if open_orders is None:
+        return "\n\nWAITING ORDERS: unknown (could not reach the broker). Call get_portfolio before trading."
+    if not open_orders:
+        return "\n\nWAITING ORDERS: none."
+    lines = [f"\n\nWAITING ORDERS ({len(open_orders)}) — already placed, not filled yet:"]
+    for o in open_orders:
+        lines.append(f"  {o['side'].upper()} {o['qty']:g} {o['symbol']} ({o['status']})")
+    lines.append("  Leave these in place. Do not place the same symbol and side again.")
+    return "\n".join(lines)
+
+
 def load_precomputed_signals(asset_filter: str = None) -> str:
     """
     Load pre-computed signals from data/signals.json and return a formatted
@@ -194,10 +207,18 @@ def run_agentic_loop(
 
     client = genai.Client(api_key=api_key)
 
+    # Refresh from the broker first: orders may have filled since the last session.
+    try:
+        open_orders = get_portfolio().get("open_orders")
+    except Exception as exc:
+        logger.warning(f"Could not refresh portfolio from broker: {exc}")
+        open_orders = None
+
     # Inject local portfolio state so model doesn't need to call get_portfolio
     portfolio_brief = get_portfolio_summary()
     if portfolio_brief:
         user_prompt = user_prompt + portfolio_brief
+    user_prompt = user_prompt + format_open_orders(open_orders)
 
     gemini_tools = convert_tools_to_gemini(tools)
     config = types.GenerateContentConfig(

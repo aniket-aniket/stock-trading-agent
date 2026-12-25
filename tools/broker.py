@@ -188,6 +188,10 @@ class MockBroker:
             setattr(o, k, v)
         return o
 
+    def list_orders(self, status: str = "open", limit: int = 500):
+        # In mock mode, all orders are instantly filled — none are ever waiting
+        return []
+
     def cancel_all_orders(self):
         # In mock mode, all orders are instantly filled — nothing to cancel
         logger.info("MockBroker: cancel_all_orders called (no open orders in mock mode)")
@@ -230,6 +234,34 @@ def is_mock_mode() -> bool:
 
 # ── Public tool functions ──────────────────────────────────────────────────────
 
+def _same_symbol_key(symbol: str) -> str:
+    """BTC/USD, BTC-USD and BTCUSD are the same asset; Alpaca uses more than one form."""
+    return symbol.upper().replace("/", "").replace("-USD", "USD")
+
+
+def _list_open_orders() -> list:
+    # Alpaca can keep listing an order as open briefly after it is cancelled.
+    return [
+        o for o in _broker.list_orders(status="open", limit=500)
+        if o.status not in ("canceled", "cancelled", "expired", "rejected", "filled")
+    ]
+
+
+def get_open_orders() -> list[dict]:
+    """Orders accepted by the broker but not yet filled (e.g. placed while the market is closed)."""
+    return [
+        {
+            "order_id": o.id,
+            "symbol": o.symbol,
+            "side": o.side,
+            "qty": float(o.qty or 0),
+            "filled_qty": float(o.filled_qty or 0),
+            "status": o.status,
+        }
+        for o in _list_open_orders()
+    ]
+
+
 def get_portfolio() -> dict:
     """Return current portfolio: cash, positions, and total equity."""
     account = _broker.get_account()
@@ -256,6 +288,11 @@ def get_portfolio() -> dict:
         sync_from_broker(result)
     except Exception as e:
         logger.warning(f"Local portfolio sync failed: {e}")
+    # Left out (not shown as empty) if the lookup fails, so "unknown" never reads as "none"
+    try:
+        result["open_orders"] = get_open_orders()
+    except Exception as e:
+        logger.warning(f"Could not list open orders: {e}")
     return result
 
 
@@ -264,8 +301,18 @@ def place_order(symbol: str, qty: float, side: str, order_type: str = "market") 
     Place a buy or sell order.
     side: 'buy' | 'sell'
     order_type: 'market' | 'limit'
+
+    Raises ValueError if an order for the same symbol and side is already waiting.
     """
     alpaca_symbol = _to_alpaca_symbol(symbol)
+    # Checked here rather than left to the agent: orders placed while the market is
+    # closed wait for the open, so a second run would otherwise trade twice.
+    for waiting in get_open_orders():
+        if waiting["side"] == side and _same_symbol_key(waiting["symbol"]) == _same_symbol_key(symbol):
+            raise ValueError(
+                f"Not placed: a {side} order for {waiting['qty']:g} {waiting['symbol']} is already "
+                f"waiting to fill (order {waiting['order_id']}). Leave it in place; do not cancel and re-place it."
+            )
     # Crypto uses 'gtc' (good-til-cancelled), stocks use 'day'
     tif = "gtc" if is_crypto(symbol) else "day"
     order = _broker.submit_order(
@@ -378,6 +425,18 @@ def get_order_status(order_id: str) -> dict:
         "filled_qty": order.filled_qty,
         "filled_avg_price": order.filled_avg_price,
     }
+
+
+def cancel_open_buys() -> dict:
+    """Cancel waiting buy orders only. Waiting sells are kept: they are usually stop-losses."""
+    cancelled, kept = [], []
+    for order in _list_open_orders():
+        if order.side == "buy":
+            _broker.cancel_order(order.id)
+            cancelled.append(order.symbol)
+        else:
+            kept.append(order.symbol)
+    return {"cancelled_buys": cancelled, "kept_sells": kept}
 
 
 def cancel_all_orders() -> str:
