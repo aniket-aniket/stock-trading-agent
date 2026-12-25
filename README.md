@@ -289,7 +289,7 @@ install_watchdog.bat
 
 This registers three triggers — at boot, at login, and every 5 minutes. Uninstall with `uninstall_watchdog.bat`.
 
-> The watchdog and `.bat` files hardcode `C:\Users\gyan_\projects\stock-trading-agent` and `C:\Program Files\Python313\python.exe`. **Edit those paths** before using them on a different machine. (`scheduler.py` / `main.py` themselves are path-agnostic and need no edits.)
+> The watchdog and `.bat` files contain hardcoded Windows paths for the project folder and `python.exe`. **Edit those paths** before using them on a different machine. (`scheduler.py` / `main.py` themselves are path-agnostic and need no edits.)
 
 ---
 
@@ -355,6 +355,11 @@ The most recent commit touched these files (paper-trading hardening + cost reduc
 - **`tools/local_llm.py`** — optional local-LLM "second opinion" gate before buys (degrades gracefully when offline).
 - **`tools/notifier.py`** — multi-channel dispatch (Telegram/Email/Pushover), all optional.
 
+---
+
+## Credits
+
+Designed by [Gyan Prakash](https://github.com/DoNotBeYesMan). Implemented by Aniket under Gyan's direction.
 
 ---
 
