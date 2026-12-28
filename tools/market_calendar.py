@@ -2,7 +2,8 @@
 Market calendar utility for the stock trading agent.
 
 Determines whether US equity markets are open on a given date.
-Hardcodes 2026 NYSE/NASDAQ holiday schedule and skips weekends.
+Hardcodes the 2026 and 2027 NYSE/NASDAQ holidays and skips weekends.
+Add each new year from https://www.nyse.com/markets/hours-calendars
 
 Usage:
     from tools.market_calendar import is_trading_day, get_next_trading_day
@@ -10,7 +11,7 @@ Usage:
         # run session
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -31,6 +32,21 @@ _HOLIDAYS_2026 = {
     date(2026, 11, 26), # Thanksgiving Day
     date(2026, 11, 27), # Black Friday (half-day — treated as closed for safety)
     date(2026, 12, 25), # Christmas Day
+}
+
+
+_HOLIDAYS_2027 = {
+    date(2027, 1, 1),   # New Year's Day
+    date(2027, 1, 18),  # Martin Luther King Jr. Day
+    date(2027, 2, 15),  # Presidents' Day
+    date(2027, 3, 26),  # Good Friday
+    date(2027, 5, 31),  # Memorial Day
+    date(2027, 6, 18),  # Juneteenth (observed)
+    date(2027, 7, 5),   # Independence Day (observed)
+    date(2027, 9, 6),   # Labor Day
+    date(2027, 11, 25), # Thanksgiving Day
+    date(2027, 11, 26), # Black Friday (half-day, treated as closed for safety)
+    date(2027, 12, 24), # Christmas Day (observed)
 }
 
 
@@ -67,10 +83,15 @@ def is_trading_day(check_date: Optional[date] = None) -> bool:
         return False
 
     # Holidays
-    if check_date in _HOLIDAYS_2026:
+    if check_date in _HOLIDAYS_2026 | _HOLIDAYS_2027:
         return False
 
     return True
+
+
+def is_market_open(now_et: datetime) -> bool:
+    """True during regular trading hours. *now_et* must be US Eastern time."""
+    return is_trading_day(now_et.date()) and time(9, 30) <= now_et.time() < time(16, 0)
 
 
 def get_next_trading_day(from_date: Optional[date] = None) -> date:

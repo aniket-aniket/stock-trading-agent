@@ -7,6 +7,7 @@ Architecture (all times Eastern):
          Writes best pick to data/signals.json.
   09:35  Morning trade      — single Gemini API session, one best trade.
   09:50  Post-trade monitor  — quick check (one Gemini call max).
+  15:30  Sell check         — sells only, same rules in code (no Gemini).
   15:50  End-of-day         — save snapshot, send summary (no Gemini).
   09:40  Crypto (1x/day)    — single crypto trade (one Gemini call).
 
@@ -15,10 +16,12 @@ Python overnight, then executing one high-conviction trade at open.
 
 Usage:
     python scheduler.py
+    python scheduler.py --sell-all-on 2027-01-12    # sell everything that day, then stop
 
 Press Ctrl+C to stop.
 """
 
+import argparse
 import atexit
 import logging
 import logging.handlers
@@ -26,7 +29,8 @@ import os
 import signal
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
+from datetime import time as clock
 
 import pytz
 import schedule
@@ -108,7 +112,7 @@ atexit.register(_remove_pid)
 # Handle SIGTERM/SIGBREAK gracefully so atexit still fires
 def _signal_handler(signum, frame):
     logger.info(f"Received signal {signum} — shutting down")
-    sys.exit(0)
+    sys.exit(128 + signum)  # not 0: that means everything was sold and the run is finished
 
 if sys.platform == "win32":
     signal.signal(signal.SIGBREAK, _signal_handler)
@@ -235,6 +239,15 @@ def _is_trading_day_today() -> bool:
 # in one session never takes down the scheduler.
 # ---------------------------------------------------------------------------
 
+# Set by --sell-all-on: no new buys from this date, and everything is sold that afternoon
+_sell_all_on: date | None = None
+_SELL_TIME = clock(15, 30)
+
+
+def _winding_down() -> bool:
+    return _sell_all_on is not None and datetime.now(ET).date() >= _sell_all_on
+
+
 def run_crypto_session() -> None:
     """DEPRECATED — crypto now handled by unified agent. Kept for schedule compat."""
     logger.info("run_crypto_session called but crypto is now handled by unified agent — skipping")
@@ -254,6 +267,10 @@ def run_unified_session() -> None:
         logger.info("=" * 60)
         logger.info(f"UNIFIED SESSION starting — {now_et.strftime('%Y-%m-%d %H:%M %Z')}")
         logger.info("=" * 60)
+
+        if _winding_down():
+            logger.info("Final day: everything is sold this afternoon, so no trading session")
+            return
 
         # Only trade on weekdays when market is open
         is_stock_day = _is_trading_day_today()
@@ -327,6 +344,10 @@ def run_overnight_research() -> None:
         logger.info("=" * 60)
         logger.info(f"OVERNIGHT RESEARCH starting — {now_et.strftime('%Y-%m-%d %H:%M %Z')}")
         logger.info("=" * 60)
+
+        if _winding_down():
+            logger.info("Final day: no more buying, so no research")
+            return
 
         # Research runs every night regardless of trading day — the
         # analysis can still look at futures, crypto, pre-market data.
@@ -414,6 +435,54 @@ def run_morning_trade() -> None:
 def run_post_trade_monitor() -> None:
     """DEPRECATED — portfolio review now handled by unified agent. Kept for compat."""
     logger.info("run_post_trade_monitor called but review is now in unified session — skipping")
+
+
+def run_afternoon_sell_check() -> None:
+    """15:30 ET: apply the sell rules again before the close. Sells only, no Gemini."""
+    try:
+        from tools.market_calendar import is_market_open
+        if _winding_down():
+            return  # finish_sell_all handles the final day
+        if not is_market_open(datetime.now(ET)):
+            logger.info("Market closed, skipping the sell check")
+            return
+        from agents.sell_check import run_sell_check
+        sells = run_sell_check()
+        logger.info(f"Afternoon sell check complete: {len(sells)} sells")
+    except Exception as exc:
+        logger.error(f"Afternoon sell check error: {exc}", exc_info=True)
+
+
+def finish_sell_all() -> bool:
+    """
+    On the --sell-all-on date from 15:30 ET, sell everything. True once nothing is held.
+
+    Called every 30 seconds, so a failed or slow sell is tried again. If the computer was
+    off that afternoon, it sells as soon as the market is next open.
+    """
+    now = datetime.now(ET)
+    if not _winding_down() or (now.date() == _sell_all_on and now.time() < _SELL_TIME):
+        return False
+    try:
+        from tools.market_calendar import is_market_open
+        if is_market_open(now):
+            from agents.sell_check import sell_everything
+            held = sell_everything()
+        else:
+            held = [p["symbol"] for p in _get_broker()()["positions"]]
+        if held:
+            logger.info(f"Final sell-out: still holding {', '.join(held)}")
+            return False
+        portfolio = _get_broker()()
+        logger.info(f"Final sell-out complete: equity ${portfolio['equity']:,.2f}")
+        _get_notifier()._dispatch(
+            "Everything sold",
+            f"Everything sold. The run is finished.\nFinal equity: ${portfolio['equity']:,.2f}",
+        )
+        return True
+    except Exception as exc:
+        logger.error(f"Final sell-out error, trying again: {exc}", exc_info=True)
+        return False
 
 
 def run_eod_summary() -> None:
@@ -547,6 +616,7 @@ def setup_schedule() -> None:
     Schedule (ET):
       02:00  Overnight research  — deep Python analysis, NO Gemini API
       09:35  Unified session     — ONE Gemini session: stocks + crypto + portfolio review
+      15:30  Afternoon sell check — sells only, rules in code (no Gemini)
       15:50  End-of-day summary  — snapshot + notification (no Gemini)
 
     Total Gemini API sessions per day: ~1 (down from 3, originally 15+).
@@ -600,6 +670,11 @@ def setup_schedule() -> None:
     for day in _fresh_weekdays():
         day.at(trade_time).do(run_unified_session)
 
+    # ── Afternoon sell check (15:30 ET, weekdays only, sells only, no Gemini call) ──
+    sell_time = _et_to_local(15, 30)
+    for day in _fresh_weekdays():
+        day.at(sell_time).do(run_afternoon_sell_check)
+
     # ── EOD summary (15:50 ET, weekdays only — no Gemini call) ──
     eod_time = _et_to_local(15, 50)
     for day in _fresh_weekdays():
@@ -617,6 +692,7 @@ def setup_schedule() -> None:
         f"Schedule configured (local times — ET offset {utc_offset_hours:+.0f}h from UTC):\n"
         f"  {research_time} local  (02:00 ET) — Overnight research (NO Gemini)\n"
         f"  {trade_time} local  (09:35 ET) — Unified session: stocks+crypto+review (1 Gemini session)\n"
+        f"  {sell_time} local  (15:30 ET) — Afternoon sell check (sells only, no Gemini)\n"
         f"  {eod_time} local  (15:50 ET) — EOD summary (no Gemini)\n"
         f"  {trends_time} local  (18:00 ET) — Emerging trends scan + Telegram (no Gemini)\n"
         f"  Portfolio state: local file (no API calls for positions)\n"
@@ -627,6 +703,7 @@ def setup_schedule() -> None:
         f"\n[Scheduler] Jobs scheduled (local clock):\n"
         f"  {research_time}  Overnight Research  (02:00 ET) — deep analysis, NO Gemini API\n"
         f"  {trade_time}  Unified Session     (09:35 ET) — stocks+crypto+review, 1 Gemini session\n"
+        f"  {sell_time}  Sell Check          (15:30 ET) — sells only, no Gemini\n"
         f"  {eod_time}  EOD Summary         (15:50 ET) — snapshot + notification\n"
         f"  {trends_time}  Emerging Trends     (18:00 ET) — next big thing scan + Telegram\n"
         f"  Total registered jobs: {len(all_jobs)}\n"
@@ -657,7 +734,7 @@ def _print_next_job() -> None:
 # Main entry point
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """
     Start the weekly trading scheduler.
 
@@ -665,6 +742,12 @@ def main() -> None:
     infinite loop that runs pending jobs and sleeps for 30 seconds between
     polls.  Press Ctrl+C to exit cleanly.
     """
+    global _sell_all_on
+    parser = argparse.ArgumentParser(description="Daily trading scheduler")
+    parser.add_argument("--sell-all-on", type=date.fromisoformat, metavar="YYYY-MM-DD",
+                        help="sell everything on this date (15:30 ET), then stop")
+    _sell_all_on = parser.parse_args(argv).sell_all_on
+
     logger.info("=" * 60)
     logger.info("Stock Trading Agent — Unified Scheduler starting up")
     logger.info(f"Python: {sys.version.split()[0]} | PID: {os.getpid()}")
@@ -693,12 +776,14 @@ def main() -> None:
             f"Schedule:\n"
             f"  02:00 ET — Overnight research (NO Gemini API)\n"
             f"  09:35 ET — Unified session: stocks+crypto+review (1 Gemini session)\n"
+            f"  15:30 ET — Sell check (sells only)\n"
             f"  15:50 ET — EOD summary (no Gemini)\n"
             f"Gemini API sessions/day: ~1 (down from 3, originally 15+)\n"
             f"Portfolio state: local file (zero API calls for positions)\n"
             f"Multiple trades: allowed per session\n"
             f"Notification channels: {channel_str}\n"
-            "The scheduler will run until Ctrl+C is pressed."
+            + (f"Everything will be sold on {_sell_all_on}, then the scheduler stops."
+               if _sell_all_on else "The scheduler will run until Ctrl+C is pressed.")
         )
         notifier._dispatch(subject, body)
         logger.info(f"Startup notification dispatched — channels: {channel_str}")
@@ -736,6 +821,8 @@ def main() -> None:
                 schedule.run_pending()
             except Exception as exc:
                 logger.error(f"schedule.run_pending() error: {exc}", exc_info=True)
+            if finish_sell_all():
+                break
             time.sleep(30)
             heartbeat_counter += 1
 

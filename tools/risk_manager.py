@@ -56,6 +56,12 @@ def clear_trailing_high(symbol: str) -> None:
         logger.info(f"Cleared trailing high for {symbol}")
 
 
+def forget_trailing_highs_except(held: list[str]) -> None:
+    """Drop the highs of sold positions, or a stock bought again lower would sell at once."""
+    for symbol in set(_load_hwm()) - set(held):
+        clear_trailing_high(symbol)
+
+
 def check_position_size(symbol: str, qty: float, price: float, portfolio_equity: float) -> dict:
     """Validate that a proposed order doesn't exceed max position size."""
     order_value = qty * price

@@ -99,6 +99,7 @@ All times are **ET** (the scheduler converts them to your local clock automatica
 |---|---|---|---|
 | **02:00** | Overnight research | ❌ No | Deep Python analysis → `data/signals.json` + morning briefing notification. Runs every day. |
 | **09:35** | Unified trade session | ✅ ~1 session | Stocks + crypto + portfolio review. Weekdays only; holidays auto-skipped. Multiple trades allowed. |
+| **15:30** | Afternoon sell check | ❌ No | Sells only: applies the stop-loss and overbought rules again in code (`agents/sell_check.py`). Trading days only. |
 | **15:50** | End-of-day summary | ❌ No | Saves snapshot, computes daily/weekly return, sends summary. Weekdays only. |
 | **18:00** | Emerging-trends scan | ❌ No | Scans Reddit/GitHub/arXiv/Finviz for the "next big thing" → Telegram. Runs every day. |
 
@@ -265,6 +266,12 @@ Runs forever, firing the daily jobs at their scheduled local times:
 
 ```bash
 python scheduler.py
+```
+
+To run for a fixed period, add the last day. No new buys are made that day, everything is sold at 15:30 ET, and the scheduler stops:
+
+```bash
+python scheduler.py --sell-all-on 2027-01-12
 ```
 
 Press **Ctrl+C** to stop. It writes a `scheduler.pid` file and logs to `logs/scheduler.log` (rotating, 50 MB × 5).

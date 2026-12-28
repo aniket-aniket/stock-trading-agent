@@ -9,6 +9,7 @@ import uuid
 import logging
 import time as _time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from config.settings import ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_BASE_URL, PORTFOLIO_BUDGET
 from tools.local_portfolio import record_trade, sync_from_broker, load_state
 from tools.price_data import drop_missing_closes
@@ -258,7 +259,7 @@ def get_open_orders() -> list[dict]:
     return [
         {
             "order_id": o.id,
-            "symbol": o.symbol,
+            "symbol": _to_alpaca_symbol(o.symbol),
             "side": o.side,
             "qty": float(o.qty or 0),
             "filled_qty": float(o.filled_qty or 0),
@@ -266,6 +267,17 @@ def get_open_orders() -> list[dict]:
         }
         for o in _list_open_orders()
     ]
+
+
+def symbols_sold_today() -> set[str]:
+    """Symbols with a sell order sent today (US Eastern) that was not cancelled or rejected."""
+    eastern = ZoneInfo("America/New_York")
+    today = datetime.now(eastern).date()
+    return {
+        _to_alpaca_symbol(o.symbol) for o in _broker.list_orders(status="all", limit=500)
+        if o.side == "sell" and o.status not in ("canceled", "cancelled", "expired", "rejected")
+        and o.submitted_at.astimezone(eastern).date() == today
+    }
 
 
 def get_portfolio() -> dict:

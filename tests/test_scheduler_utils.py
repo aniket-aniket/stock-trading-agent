@@ -497,6 +497,7 @@ class TestSchedulerModule:
             schedule.clear()
         assert names.count("run_overnight_research") == 1
         assert names.count("run_unified_session") == 5  # Monday to Friday
+        assert names.count("run_afternoon_sell_check") == 5
         assert names.count("run_eod_summary") == 5
         assert names.count("run_evening_trends") == 1
 
