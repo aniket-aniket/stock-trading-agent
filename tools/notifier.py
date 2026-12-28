@@ -25,6 +25,8 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 
+from tools.safe_logging import hide_secrets
+
 # ---------------------------------------------------------------------------
 # Scheduler PID — stamped on every outgoing message so the user can verify
 # which scheduler instance sent it.  Read from scheduler.pid at call time
@@ -76,7 +78,7 @@ def _send_telegram(token: str, chat_id: str, text: str) -> bool:
         logger.warning(f"Telegram returned HTTP {resp.status_code}: {resp.text[:200]}")
         return False
     except Exception as exc:
-        logger.warning(f"Telegram notification failed: {exc}")
+        logger.warning(hide_secrets(f"Telegram notification failed: {exc}"))  # the address holds the token
         return False
 
 

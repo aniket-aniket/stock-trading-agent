@@ -60,7 +60,10 @@ except Exception:
     sys.stdout = open(os.devnull, "w")
     sys.stderr = sys.stdout
 
-_log_formatter = logging.Formatter("%(asctime)s %(levelname)-8s [%(name)s] %(message)s")
+from tools.safe_logging import SafeFormatter
+
+# The debug log records web addresses, and Telegram puts the bot token in them
+_log_formatter = SafeFormatter("%(asctime)s %(levelname)-8s [%(name)s] %(message)s")
 
 # Rotating log: 50 MB per file, keep 5 backups (250 MB max)
 _file_handler = logging.handlers.RotatingFileHandler(

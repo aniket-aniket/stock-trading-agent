@@ -302,13 +302,24 @@ def get_portfolio() -> dict:
     return result
 
 
+def _check_enough_to_sell(symbol: str, qty: float) -> None:
+    """Selling more than is held would open a short position, a bet against the stock."""
+    held = sum(float(p.qty) for p in _broker.list_positions()
+               if _same_symbol_key(p.symbol) == _same_symbol_key(symbol))
+    if held <= 0:
+        raise ValueError(f"Not placed: you do not hold any {symbol}, so there is nothing to sell.")
+    if qty > held + 1e-9:
+        raise ValueError(f"Not placed: cannot sell {qty} {symbol}, only {held} held. Sell {held} or less.")
+
+
 def place_order(symbol: str, qty: float, side: str, order_type: str = "market") -> dict:
     """
     Place a buy or sell order.
     side: 'buy' | 'sell'
     order_type: 'market' | 'limit'
 
-    Raises ValueError if an order for the same symbol and side is already waiting.
+    Raises ValueError if an order for the same symbol and side is already waiting,
+    or if a sell is for more than is held.
     """
     alpaca_symbol = _to_alpaca_symbol(symbol)
     # Checked here rather than left to the agent: orders placed while the market is
@@ -319,6 +330,8 @@ def place_order(symbol: str, qty: float, side: str, order_type: str = "market") 
                 f"Not placed: a {side} order for {waiting['qty']:g} {waiting['symbol']} is already "
                 f"waiting to fill (order {waiting['order_id']}). Leave it in place; do not cancel and re-place it."
             )
+    if side == "sell":
+        _check_enough_to_sell(symbol, qty)
     # Crypto uses 'gtc' (good-til-cancelled), stocks use 'day'
     tif = "gtc" if is_crypto(symbol) else "day"
     order = _broker.submit_order(

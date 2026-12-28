@@ -13,6 +13,7 @@ class FakeAlpaca:
     def __init__(self, *waiting):
         self.orders = []
         self.fail_listing = False
+        self.positions = {}
         for side, qty, symbol in waiting:
             self.submit_order(symbol, qty, side)
 
@@ -37,7 +38,8 @@ class FakeAlpaca:
         return SimpleNamespace(cash="1000", equity="1000", buying_power="1000")
 
     def list_positions(self):
-        return []
+        return [SimpleNamespace(symbol=s, qty=str(q), avg_entry_price="1", current_price="1",
+                                unrealized_pl="0", unrealized_plpc="0") for s, q in self.positions.items()]
 
     def waiting(self):
         return [(o.side, float(o.qty), o.symbol) for o in self.orders if o.status == "accepted"]
@@ -127,3 +129,26 @@ def test_session_prompt_shows_waiting_orders(alpaca, monkeypatch, broker_down):
     agent_base.run_agentic_loop("system", [], {}, "user prompt")
     expected = "WAITING ORDERS: unknown" if broker_down else "SELL 8 KEYS (accepted)"
     assert expected in prompts[0]
+
+
+@pytest.mark.parametrize("positions,symbol,qty,allowed", [
+    ({"KEYS": 8}, "KEYS", 8, True), ({"KEYS": 8}, "KEYS", 3, True),
+    ({"KEYS": 8}, "KEYS", 9, False), ({}, "KEYS", 8, False), ({"KEYS": -8}, "KEYS", 8, False),
+    ({"BTCUSD": 0.02823324}, "BTC/USD", 0.02823324, True), ({"BTCUSD": 0.02823324}, "BTC/USD", 0.0283, False),
+])
+def test_cannot_sell_more_than_is_held(alpaca, positions, symbol, qty, allowed):
+    """The paper account allows short selling, so Alpaca would accept these orders."""
+    fake = alpaca()
+    fake.positions = positions
+    if allowed:
+        broker.place_order(symbol, qty=qty, side="sell")
+    else:
+        with pytest.raises(ValueError, match="Not placed"):
+            broker.place_order(symbol, qty=qty, side="sell")
+    assert len(fake.orders) == int(allowed)
+
+
+def test_buying_does_not_need_a_position(alpaca):
+    fake = alpaca()
+    broker.place_order("GEV", qty=4, side="buy")
+    assert len(fake.orders) == 1

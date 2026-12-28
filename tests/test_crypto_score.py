@@ -114,6 +114,9 @@ def test_selling_a_listed_crypto_position_uses_crypto_settings(monkeypatch):
         def list_orders(self, **k):
             return []
 
+        def list_positions(self):
+            return [SimpleNamespace(symbol="BTCUSD", qty="0.02")]
+
         def submit_order(self, **k):
             sent.append(k)
             return SimpleNamespace(id="1", symbol=k["symbol"], qty=k["qty"], side=k["side"],
