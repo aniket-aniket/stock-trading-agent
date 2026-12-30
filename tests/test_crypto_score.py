@@ -41,12 +41,13 @@ def market(monkeypatch):
     """Set live conditions; returns the orders that reach the broker."""
     sent = []
 
-    def use(rsi, multiplier=0.7, bullish=True):
+    def use(rsi, multiplier=0.7, bullish=True, held=0):
         monkeypatch.setattr(crypto_signals, "get_macro_snapshot", lambda: {"market_regime": "risk_on", "vix": 15})
         monkeypatch.setattr(crypto_signals, "get_cycle_positioning_score",
                             lambda: {"conviction_multiplier": multiplier})
         monkeypatch.setattr(crypto_signals, "get_technical_indicators", lambda s: tech(rsi, bullish) if "/" in s else {"error": "unknown symbol"})
-        monkeypatch.setattr(buy_gate, "get_portfolio", lambda: {"equity": 100_000.0})
+        monkeypatch.setattr(buy_gate, "get_portfolio", lambda: {
+            "equity": 100_000.0, "positions": [{"symbol": "BTC/USD", "qty": held}]})
         monkeypatch.setattr(agent, "place_order", lambda **k: sent.append(k) or {"status": "filled"})
         return sent
     return use
@@ -70,6 +71,14 @@ def test_qualifying_buy_is_placed_up_to_the_scored_size(market):
     assert sent == []
     assert buy("BTC/USD", 0.035)["status"] == "filled"
     assert buy("BTCUSD", 0.035)["status"] == "filled"
+
+
+@pytest.mark.parametrize("symbol", ["BTC/USD", "BTC-USD", "BTCUSD"])
+def test_crypto_already_held_counts_in_every_spelling(market, symbol):
+    sent = market(rsi=40, held=0.29)  # 15% of $100,000 is 0.30 BTC
+    assert "most you can add is 0.01" in buy(symbol, 0.02)["error"]
+    assert sent == []
+    assert buy(symbol, 0.0099)["status"] == "filled"
 
 
 def test_multiplier_applies_once_and_can_block(market):

@@ -8,7 +8,7 @@ stock scores come from the saved research, crypto scores from fixed rules on liv
 from datetime import datetime, timedelta, timezone
 
 from agents.agent_base import read_signals
-from tools.broker import get_portfolio, is_crypto
+from tools.broker import _same_symbol_key, get_portfolio, is_crypto
 from tools.crypto_signals import score_crypto
 from tools.fundamental_health import GRADES
 from tools.market_data import get_stock_price
@@ -69,7 +69,11 @@ def score_buys(symbols: list[str]) -> list[dict]:
 
 
 def check_buy(symbol: str, qty: float) -> None:
-    """Raise ValueError unless this buy is allowed at this size."""
+    """
+    Raise ValueError unless this buy is allowed at this size.
+
+    Shares already held count towards the largest share of the account one symbol may take.
+    """
     score = score_buys([symbol])[0]
     if not score["buy_allowed"]:
         raise ValueError(f"Not placed: {symbol} does not qualify — {score['reason']}. Skip this buy.")
@@ -77,10 +81,23 @@ def check_buy(symbol: str, qty: float) -> None:
     price = score.get("price") or get_stock_price(symbol).get("price")
     if not price:
         raise ValueError(f"Not placed: no current price for {symbol}, so its size cannot be checked.")
-    max_qty = compute_position_size(
-        price=price, portfolio_equity=get_portfolio()["equity"], conviction=score["conviction"],
+    portfolio = get_portfolio()
+    size = compute_position_size(
+        price=price, portfolio_equity=portfolio["equity"], conviction=score["conviction"],
         fractional=True, stop_loss_pct=score["stop_loss_pct"], health_grade=score.get("health_grade") or "B",
-    )["recommended_qty"]
+    )
+    held = sum(p["qty"] for p in portfolio["positions"]
+               if _same_symbol_key(p["symbol"]) == _same_symbol_key(symbol))
+    room = max(0.0, portfolio["equity"] * size["max_position_pct"] / 100 / price - held)
+    max_qty = size["recommended_qty"]
+    if qty > room:
+        limit = min(room, max_qty)
+        limit = round(limit, 6) if is_crypto(symbol) else int(limit)
+        raise ValueError(
+            f"Not placed: you already hold {held:g} {symbol}, and one position can be at most "
+            f"{size['max_position_pct']:g}% of the portfolio. "
+            + (f"The most you can add is {limit:g}." if limit > 0 else "Skip this buy.")
+        )
     if qty > max_qty * 1.02:  # the price can move a little between sizing and ordering
         limit = max_qty if is_crypto(symbol) else int(max_qty)
         raise ValueError(

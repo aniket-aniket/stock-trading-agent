@@ -226,7 +226,7 @@ ALPACA_BASE_URL=https://paper-api.alpaca.markets   # PAPER endpoint
 
 # ── Trading config ──────────────────────────────────────────────────────
 PORTFOLIO_BUDGET=5000      # Starting cash for the MockBroker
-MAX_POSITION_SIZE=0.20     # Max 20% of portfolio per position
+MAX_POSITION_SIZE=0.20     # Max 20% of portfolio per position, counting shares already held
 MAX_DAILY_LOSS=0.02        # Halt trading if daily loss exceeds 2%
 
 # ── Notifications (all optional) ─────────────────────────────────────────

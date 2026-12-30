@@ -32,11 +32,12 @@ def market(monkeypatch):
     """Fixed research and prices. Returns the orders that reach the broker."""
     sent = []
 
-    def use(multiplier=0.7, price=100.0, research=None):
+    def use(multiplier=0.7, price=100.0, research=None, held=()):
         monkeypatch.setattr(buy_gate, "read_signals", lambda: saved_research() if research is None else research)
         monkeypatch.setattr(buy_gate, "get_cycle_positioning_score", lambda: {"conviction_multiplier": multiplier})
         monkeypatch.setattr(buy_gate, "get_stock_price", lambda s: {"price": price})
-        monkeypatch.setattr(buy_gate, "get_portfolio", lambda: {"equity": 100_000.0})
+        monkeypatch.setattr(buy_gate, "get_portfolio", lambda: {
+            "equity": 100_000.0, "positions": [{"symbol": s, "qty": q} for s, q in dict(held).items()]})
         monkeypatch.setattr(agent, "place_order", lambda **k: sent.append(k) or {"status": "accepted"})
         return sent
     return use
@@ -68,6 +69,27 @@ def test_strong_buy_is_placed_up_to_the_scored_size(market):
     assert sent == []
     order("HD", 35)
     assert sent == [{"symbol": "HD", "qty": 35, "side": "buy", "order_type": "market"}]
+
+
+@pytest.mark.parametrize("held,qty,problem", [
+    (115, 35, None),                               # 150 shares: exactly 15%, the grade B limit
+    (120, 35, "most you can add is 30"), (120, 30, None),
+    (150, 1, "Skip this buy"), (200, 1, "Skip this buy"),  # at or already over the limit
+    (120, 60, "most you can add is 30"),           # too large for the score as well
+    (100, 60, "most you can add is 35"),           # 50 would fit, but the score allows 35
+])
+def test_shares_already_held_count_towards_the_limit(market, held, qty, problem):
+    """29 Dec 2026: TJX was bought again without counting the shares already held."""
+    sent = market(held={"HD": held, "MA": 500})
+    result = order("HD", qty)
+    assert (problem in result["error"]) if problem else ("error" not in result)
+    assert len(sent) == (0 if problem else 1)
+
+
+def test_a_full_position_can_still_be_sold(market):
+    sent = market(held={"HD": 300})
+    order("HD", 300, "sell")
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize("research,message", [
