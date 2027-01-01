@@ -120,6 +120,24 @@ def get_stock_price(symbol: str) -> dict:
         return {"symbol": symbol, "error": str(e), "price": None}
 
 
+def wilder_rsi(close: pd.Series, days: int = 14) -> float:
+    """
+    Latest RSI by the standard (Wilder) formula.
+
+    A plain average of the last 14 days can jump on a day the price falls, just because
+    an older drop leaves the 14 days. Wilder's smoothing fades old days out instead.
+    """
+    change = close.diff().dropna()
+    gains, losses = change.clip(lower=0), -change.clip(upper=0)
+    gain, loss = gains.iloc[:days].mean(), losses.iloc[:days].mean()
+    for up, down in zip(gains.iloc[days:], losses.iloc[days:]):
+        gain = (gain * (days - 1) + up) / days
+        loss = (loss * (days - 1) + down) / days
+    if gain + loss == 0:
+        return 50.0  # the price never moved
+    return float(100 * gain / (gain + loss))
+
+
 def get_technical_indicators(symbol: str, period: str = "3mo") -> dict:
     """Compute RSI, MACD, and moving averages for a symbol (stocks and crypto)."""
     try:
@@ -142,11 +160,7 @@ def get_technical_indicators(symbol: str, period: str = "3mo") -> dict:
         sma_50 = float(close.rolling(50).mean().iloc[-1])
 
         # RSI (14-period)
-        delta = close.diff()
-        gain = delta.clip(lower=0).rolling(14).mean()
-        loss = (-delta.clip(upper=0)).rolling(14).mean()
-        rs = gain / loss
-        rsi = float((100 - 100 / (1 + rs)).iloc[-1])
+        rsi = wilder_rsi(close)
 
         # MACD
         ema12 = close.ewm(span=12, adjust=False).mean()

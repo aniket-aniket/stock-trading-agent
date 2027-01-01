@@ -34,7 +34,7 @@ def _sell_decision(position: dict) -> tuple[float, str]:
     if grade == "D" and (get_stock_price(symbol).get("change_pct") or 0) > 0:
         return 1.0, "company health is grade D and the price is up today"
     if rsi is not None and rsi > 75:
-        return (0.3 if crypto else 0.5), f"rose too fast (RSI {rsi:.0f}), taking part of the profit"
+        return (0.3 if crypto else 0.5), f"rose too fast (RSI {rsi:.0f}), so part was sold"
     return 0.0, "hold"
 
 
